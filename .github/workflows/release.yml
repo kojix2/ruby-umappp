@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      BUNDLE_WITHOUT: examples
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.1"
+
+      - name: Check that the tag matches the gem version
+        run: |
+          ruby -r ./lib/umappp/version -e '
+            tag = ENV.fetch("GITHUB_REF_NAME")
+            expected_tag = "v#{Umappp::VERSION}"
+            abort "Expected release tag #{expected_tag}, got #{tag}" unless tag == expected_tag
+          '
+
+      - name: Install dependencies
+        run: |
+          # The gemspec packages vendor, so install Bundler dependencies outside it.
+          bundle config set --local path "$RUNNER_TEMP/bundle"
+          bundle install
+      - run: bundle exec rake compile test
+      - uses: rubygems/release-gem@v1
