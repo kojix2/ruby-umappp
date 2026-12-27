@@ -1,7 +1,7 @@
 #ifndef KMEANS_INITIALIZE_NONE_HPP
 #define KMEANS_INITIALIZE_NONE_HPP 
 
-#include "Base.hpp"
+#include "Initialize.hpp"
 #include <algorithm>
 
 /**
@@ -13,30 +13,31 @@
 namespace kmeans {
 
 /**
- * @brief Perform "initialization" by just using the input cluster centers.
+ * @brief No-op "initialization" with existing cluster centers.
  *
- * @tparam DATA_t Floating-point type for the data and centroids.
- * @tparam CLUSTER_t Integer type for the cluster index.
- * @tparam INDEX_t Integer type for the observation index.
+ * @tparam Index_ Integer type of the observation indices. 
+ * This should be the same as the index type of `Matrix_`.
+ * @tparam Data_ Numeric type of the input dataset.
+ * This should be the same as the data type of `Matrix_`.
+ * @tparam Cluster_ Integer type for the cluster assignments.
+ * @tparam Float_ Floating-point type for the centroids.
+ * This will also be used for any internal distance calculations.
+ * @tparam Matrix_ Class satisfying the `Matrix` interface.
+ * 
+ * This class assumes that that cluster centers are already present in the `centers` array, and returns them without modification.
  */
-template<typename DATA_t = double, typename CLUSTER_t = int, typename INDEX_t = int>
-class InitializeNone : public Initialize<DATA_t, CLUSTER_t, INDEX_t> { 
+template<typename Index_, typename Data_, typename Cluster_, typename Float_, class Matrix_ = Matrix<Index_, Data_> >
+class InitializeNone final : public Initialize<Index_, Data_, Cluster_, Float_, Matrix_> { 
 public:
-    /*
-     * @param ndim Number of dimensions.
-     * @param nobs Number of observations.
-     * @param data Pointer to an array where the dimensions are rows and the observations are columns.
-     * Data should be stored in column-major format.
-     * @param ncenters Number of centers to pick.
-     * @param centers Pointer to a `ndim`-by-`ncenters` array where columns are cluster centers and rows are dimensions. 
-     * This is left unchanged.
-     * @param clusters Ignored in this method.
-     *
-     * @return The smaller of `ncenters` and `nobs` is returned, see `Initialize::run()`.
+    /**
+     * @cond
      */
-    CLUSTER_t run(int ndim, INDEX_t nobs, const DATA_t* data, CLUSTER_t ncenters, DATA_t* centers, CLUSTER_t* clusters) {
-        return std::min(nobs, static_cast<INDEX_t>(ncenters));
+    Cluster_ run(const Matrix_& matrix, const Cluster_ ncenters, Float_* const) const {
+        return std::min(matrix.num_observations(), static_cast<Index_>(ncenters));
     }
+    /**
+     * @endcond
+     */
 };
 
 }

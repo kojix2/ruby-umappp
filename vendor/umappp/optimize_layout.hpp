@@ -5,60 +5,72 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+
 #ifndef UMAPPP_NO_PARALLEL_OPTIMIZATION
 #include <thread>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
+#else
+#include <stdexcept>
 #endif
 
-#include "NeighborList.hpp"
 #include "aarand/aarand.hpp"
+#include "sanisizer/sanisizer.hpp"
+
+#include "NeighborList.hpp"
+#include "utils.hpp"
 
 namespace umappp {
 
-template<typename Float>
+template<typename Index_, typename Float_>
 struct EpochData {
-    EpochData(size_t nobs) : head(nobs) {}
+    EpochData(const Index_ nobs) : cumulative_num_edges(sanisizer::sum<I<decltype(cumulative_num_edges.size())> >(nobs, 1)) {}
 
     int total_epochs;
     int current_epoch = 0;
 
-    std::vector<size_t> head;
-    std::vector<int> tail;
-    std::vector<Float> epochs_per_sample;
+    // Store the graph as a (symmetric) compressed sparse matrix.
+    // Cumulative_num_edges is the equivalent to indptrs while edge_targets are the indices.
+    // The various 'epochs_per_*' and 'epoch_of_*' vectors are the values/edge weights.
+    std::vector<std::size_t> cumulative_num_edges;
+    std::vector<Index_> edge_targets;
 
-    std::vector<Float> epoch_of_next_sample;
-    std::vector<Float> epoch_of_next_negative_sample;
-    Float negative_sample_rate;
+    std::vector<Float_> epochs_per_sample;
+    std::vector<Float_> epoch_of_next_sample;
+
+    std::vector<Float_> epoch_of_next_negative_sample;
+    Float_ negative_sample_rate;
 };
 
-template<typename Float>
-EpochData<Float> similarities_to_epochs(const NeighborList<Float>& p, int num_epochs, Float negative_sample_rate) {
-    Float maxed = 0;
-    size_t count = 0;
+template<typename Index_, typename Float_>
+EpochData<Index_, Float_> similarities_to_epochs(const NeighborList<Index_, Float_>& p, const int num_epochs, const Float_ negative_sample_rate) {
+    Float_ maxed = 0;
+    std::size_t count = 0;
     for (const auto& x : p) {
-        count += x.size();
+        count = sanisizer::sum<std::size_t>(count, x.size());
         for (const auto& y : x) {
             maxed = std::max(maxed, y.second);
         }
     }
 
-    EpochData<Float> output(p.size());
+    const Index_ num_obs = p.size(); // Index_ should be able to hold the number of observations.
+    EpochData<Index_, Float_> output(num_obs);
     output.total_epochs = num_epochs;
-    output.tail.reserve(count);
+    output.edge_targets.reserve(count);
     output.epochs_per_sample.reserve(count);
-    const Float limit = maxed / num_epochs;
+    const Float_ limit = maxed / num_epochs;
 
-    size_t last = 0;
-    for (size_t i = 0; i < p.size(); ++i) {
+    for (Index_ i = 0; i < num_obs; ++i) {
         const auto& x = p[i];
         for (const auto& y : x) {
             if (y.second >= limit) {
-                output.tail.push_back(y.first);
+                output.edge_targets.push_back(y.first);
                 output.epochs_per_sample.push_back(maxed / y.second);
-                ++last;
             }
         }
-        output.head[i] = last;
+        output.cumulative_num_edges[i + 1] = output.edge_targets.size();
     }
 
     // Filling in some epoch-related running statistics.
@@ -69,23 +81,31 @@ EpochData<Float> similarities_to_epochs(const NeighborList<Float>& p, int num_ep
     }
     output.negative_sample_rate = negative_sample_rate;
 
+    // Maximum value of 'num_neg_samples' should be 'num_epochs * negative_sample_rate', because:
+    // - '(epoch - setup.epoch_of_next_negative_sample[j])' has a maximum value of 'num_epochs'.
+    // - 'epochs_per_negative_sample' has a minimum value of '1/negative_sample_rate', because:
+    // - 'setup.epochs_per_sample[j]' has a minimum value of 1, when 'y.second == maxed'.
+    // So we just have to check that the cast is safe once, for the maximum value.
+    sanisizer::from_float<int>(static_cast<Float_>(num_epochs) * negative_sample_rate);
+
     return output;       
 }
 
-template<typename Float>
-Float quick_squared_distance(const Float* left, const Float* right, int ndim) {
-    Float dist2 = 0;
-    for (int d = 0; d < ndim; ++d, ++left, ++right) {
-        dist2 += (*left - *right) * (*left - *right);
+template<typename Float_>
+Float_ quick_squared_distance(const Float_* const left, const Float_* const right, const std::size_t num_dim) {
+    Float_ dist2 = 0;
+    for (std::size_t d = 0; d < num_dim; ++d) {
+        Float_ delta = (left[d] - right[d]);
+        dist2 += delta * delta;
     }
-    constexpr Float dist_eps = std::numeric_limits<Float>::epsilon();
+    constexpr Float_ dist_eps = std::numeric_limits<Float_>::epsilon();
     return std::max(dist_eps, dist2);
 }
 
-template<typename Float>
-Float clamp(Float input) {
-    constexpr Float min_gradient = -4;
-    constexpr Float max_gradient = 4;
+template<typename Float_>
+Float_ clamp(const Float_ input) {
+    constexpr Float_ min_gradient = -4;
+    constexpr Float_ max_gradient = 4;
     return std::min(std::max(input, min_gradient), max_gradient);
 }
 
@@ -93,80 +113,70 @@ Float clamp(Float input) {
  ***************** Serial code ***********************
  *****************************************************/
 
-template<typename Float, class Setup, class Rng>
+template<typename Index_, typename Float_, class Rng_>
 void optimize_layout(
-    int ndim,
-    Float* embedding, 
-    Setup& setup,
-    Float a, 
-    Float b, 
-    Float gamma,
-    Float initial_alpha,
-    Rng& rng,
+    std::size_t num_dim,
+    Float_* embedding, 
+    EpochData<Index_, Float_>& setup,
+    Float_ a, 
+    Float_ b, 
+    Float_ gamma,
+    Float_ initial_alpha,
+    Rng_& rng,
     int epoch_limit
 ) {
     auto& n = setup.current_epoch;
-    auto num_epochs = setup.total_epochs;
-    auto limit_epochs = num_epochs;
-    if (epoch_limit> 0) {
-        limit_epochs = std::min(epoch_limit, num_epochs);
-    }
-    
-    const size_t num_obs = setup.head.size(); 
-    for (; n < limit_epochs; ++n) {
-        const Float epoch = n;
-        const Float alpha = initial_alpha * (1.0 - epoch / num_epochs);
+    const auto num_epochs = setup.total_epochs;
 
-        for (size_t i = 0; i < num_obs; ++i) {
-            size_t start = (i == 0 ? 0 : setup.head[i-1]), end = setup.head[i];
-            Float* left = embedding + i * ndim;
+    for (; n < epoch_limit; ++n) {
+        const Float_ epoch = n;
+        const Float_ alpha = initial_alpha * (1.0 - epoch / num_epochs);
 
-            for (size_t j = start; j < end; ++j) {
+        const Index_ num_obs = setup.cumulative_num_edges.size() - 1; 
+        for (Index_ i = 0; i < num_obs; ++i) {
+            const auto start = setup.cumulative_num_edges[i], end = setup.cumulative_num_edges[i + 1];
+            const auto left = embedding + sanisizer::product_unsafe<std::size_t>(i, num_dim);
+
+            for (auto j = start; j < end; ++j) {
                 if (setup.epoch_of_next_sample[j] > epoch) {
                     continue;
                 }
 
                 {
-                    Float* right = embedding + setup.tail[j] * ndim;
-                    Float dist2 = quick_squared_distance(left, right, ndim);
-                    const Float pd2b = std::pow(dist2, b);
-                    const Float grad_coef = (-2 * a * b * pd2b) / (dist2 * (a * pd2b + 1.0));
+                    const auto right = embedding + sanisizer::product_unsafe<std::size_t>(setup.edge_targets[j], num_dim);
+                    const Float_ dist2 = quick_squared_distance(left, right, num_dim);
+                    const Float_ pd2b = std::pow(dist2, b);
+                    const Float_ grad_coef = (-2 * a * b * pd2b) / (dist2 * (a * pd2b + 1.0));
 
-                    Float* lcopy = left;
-                    for (int d = 0; d < ndim; ++d, ++lcopy, ++right) {
-                        Float gradient = alpha * clamp(grad_coef * (*lcopy - *right));
-                        *lcopy += gradient;
-                        *right -= gradient;
+                    for (std::size_t d = 0; d < num_dim; ++d) {
+                        auto& l = left[d];
+                        auto& r = right[d];
+                        const Float_ gradient = alpha * clamp(grad_coef * (l - r));
+                        l += gradient;
+                        r -= gradient;
                     }
                 }
 
-                // Remember that 'epochs_per_negative_sample' is defined as 'epochs_per_sample[j] / negative_sample_rate'.
-                // We just use it inline below rather than defining a new variable and suffering floating-point round-off.
-                const size_t num_neg_samples = (epoch - setup.epoch_of_next_negative_sample[j]) * 
-                    setup.negative_sample_rate / setup.epochs_per_sample[j]; // i.e., 1/epochs_per_negative_sample.
+                const Float_ epochs_per_negative_sample = setup.epochs_per_sample[j] / setup.negative_sample_rate;
+                const int num_neg_samples = (epoch - setup.epoch_of_next_negative_sample[j]) / epochs_per_negative_sample; // cast is known to be safe, see initialize().
 
-                for (size_t p = 0; p < num_neg_samples; ++p) {
-                    size_t sampled = aarand::discrete_uniform(rng, num_obs);
+                for (int p = 0; p < num_neg_samples; ++p) {
+                    const auto sampled = aarand::discrete_uniform(rng, num_obs);
                     if (sampled == i) {
                         continue;
                     }
 
-                    const Float* right = embedding + sampled * ndim;
-                    Float dist2 = quick_squared_distance(left, right, ndim);
-                    const Float grad_coef = 2 * gamma * b / ((0.001 + dist2) * (a * std::pow(dist2, b) + 1.0));
+                    const auto right = embedding + sanisizer::product_unsafe<std::size_t>(sampled, num_dim);
+                    const Float_ dist2 = quick_squared_distance(left, right, num_dim);
+                    const Float_ grad_coef = 2 * gamma * b / ((0.001 + dist2) * (a * std::pow(dist2, b) + 1.0));
 
-                    Float* lcopy = left;
-                    for (int d = 0; d < ndim; ++d, ++lcopy, ++right) {
-                        *lcopy += alpha * clamp(grad_coef * (*lcopy - *right));
+                    for (std::size_t d = 0; d < num_dim; ++d) {
+                        left[d] += alpha * clamp(grad_coef * (left[d] - right[d]));
                     }
                 }
 
                 setup.epoch_of_next_sample[j] += setup.epochs_per_sample[j];
-
-                // The update to 'epoch_of_next_negative_sample' involves adding
-                // 'num_neg_samples * epochs_per_negative_sample', which eventually boils
-                // down to setting epoch_of_next_negative_sample to 'epoch'.
-                setup.epoch_of_next_negative_sample[j] = epoch;
+                setup.epoch_of_next_negative_sample[j] += num_neg_samples * epochs_per_negative_sample;
             }
         }
     }
@@ -179,250 +189,241 @@ void optimize_layout(
  *****************************************************/
 
 #ifndef UMAPPP_NO_PARALLEL_OPTIMIZATION
-template<class Float, class Setup>
-struct BusyWaiterThread {
-public:
-    std::vector<size_t> selections;
-    std::vector<unsigned char> skips;
-    size_t observation;
-    Float alpha;
+constexpr int skip_ns_sentinel = -1;
 
+template<typename Index_, typename Float_>
+struct BusyWaiterInput {
+    std::vector<Index_> negative_sample_selections;
+    std::vector<int> negative_sample_count;
+    Index_ observation;
+    std::size_t edge_target_index_start;
+    Float_ alpha;
+};
+
+template<typename Index_, typename Float_>
+struct BusyWaiterState {
+    std::size_t num_dim;
+    Float_* embedding;
+    const EpochData<Index_, Float_>* setup;
+    Float_ a;
+    Float_ b;
+    Float_ gamma;
+    std::vector<Float_> self_modified;
+};
+
+template<typename Index_, typename Float_>
+void optimize_single_observation(const BusyWaiterInput<Index_, Float_>& input, BusyWaiterState<Index_, Float_>& state) {
+    // Copying it over into a thread-local buffer to avoid false sharing.
+    // We don't bother doing this for the neighbors, though, as it's 
+    // tedious to make sure that the modified values are available during negative sampling.
+    // (This isn't a problem for the self, as the self cannot be its own negative sample.)
+    const auto source = state.embedding + sanisizer::product_unsafe<std::size_t>(input.observation, state.num_dim);
+    std::copy_n(source, state.num_dim, state.self_modified.data());
+
+    I<decltype(input.negative_sample_selections.size())> position = 0;
+    const auto num_neighbors = input.negative_sample_count.size();
+    for (I<decltype(num_neighbors)> n = 0; n < num_neighbors; ++n) {
+        const auto number = input.negative_sample_count[n];
+        if (number == skip_ns_sentinel) {
+            continue;
+        }
+
+        {
+            const auto left = state.self_modified.data();
+            const auto j = sanisizer::sum_unsafe<std::size_t>(n, input.edge_target_index_start);
+            const auto right = state.embedding + sanisizer::product_unsafe<std::size_t>(state.setup->edge_targets[j], state.num_dim);
+
+            const Float_ dist2 = quick_squared_distance(left, right, state.num_dim);
+            const Float_ pd2b = std::pow(dist2, state.b);
+            const Float_ grad_coef = (-2 * state.a * state.b * pd2b) / (dist2 * (state.a * pd2b + 1.0));
+
+            for (std::size_t d = 0; d < state.num_dim; ++d) {
+                auto& l = left[d];
+                auto& r = right[d];
+                const Float_ gradient = input.alpha * clamp(grad_coef * (l - r));
+                l += gradient;
+                r -= gradient;
+            }
+        }
+
+        auto s = position;
+        position += number;
+        for (; s < position; ++s) {
+            const auto left = state.self_modified.data();
+            const auto right = state.embedding + sanisizer::product_unsafe<std::size_t>(input.negative_sample_selections[s], state.num_dim);
+
+            const Float_ dist2 = quick_squared_distance(left, right, state.num_dim);
+            const Float_ grad_coef = 2 * state.gamma * state.b / ((0.001 + dist2) * (state.a * std::pow(dist2, state.b) + 1.0));
+
+            for (std::size_t d = 0; d < state.num_dim; ++d) {
+                left[d] += input.alpha * clamp(grad_coef * (left[d] - right[d]));
+            }
+        }
+    }
+
+    // Copying it back to the embedding once we're done.
+    std::copy(state.self_modified.begin(), state.self_modified.end(), source);
+}
+
+template<typename Index_, typename Float_>
+class BusyWaiterThread {
 private:
-    int ndim;
-    Float* embedding;
-    const Setup* setup;
-    Float a;
-    Float b;
-    Float gamma;
+    struct SyncData {
+        std::atomic<bool> ready = false;
+        bool finished = false;
+        bool active = false;
+    };
 
-    std::vector<Float> self_modified;
-
-private:
-    std::thread pool;
-    std::atomic<bool> ready = false;
-    bool finished = false;
-    bool active = false;
+    SyncData* my_sync;
+    std::thread my_worker;
+    BusyWaiterInput<Index_, Float_>* my_input;
 
 public:
-    void run() {
-        ready.store(true, std::memory_order_release);
+    void run(BusyWaiterInput<Index_, Float_>& input) {
+        my_input = &input;
+        my_sync->ready.store(true, std::memory_order_release);
     }
 
     void wait() {
-        while (ready.load(std::memory_order_acquire)) {
+        while (my_sync->ready.load(std::memory_order_acquire)) {
             ;
         }
     }
 
-    void migrate_parameters(BusyWaiterThread& src) {
-        selections.swap(src.selections);
-        skips.swap(src.skips);
-        alpha = src.alpha;
-        observation = src.observation;
-    }
-
-    void transfer_coordinates() {
-        std::copy(self_modified.begin(), self_modified.end(), embedding + observation * ndim);
-    }
-
 public:
-    void run_direct() {
-        auto seIt = selections.begin();
-        auto skIt = skips.begin();
-        const size_t i = observation;
-        const size_t start = (i == 0 ? 0 : setup->head[i-1]), end = setup->head[i];
+    BusyWaiterThread(const BusyWaiterState<Index_, Float_>& x) {
+        std::mutex init_mut;
+        std::condition_variable init_cv;
+        bool initialized = false;
 
-        // Copying it over into a thread-local buffer to avoid false sharing.
-        // We don't bother doing this for the neighbors, though, as it's 
-        // tedious to make sure that the modified values are available during negative sampling.
-        // (This isn't a problem for the self, as the self cannot be its own negative sample.)
-        {
-            const Float* left = embedding + i * ndim;
-            std::copy(left, left + ndim, self_modified.data());
-        }
-
-        for (size_t j = start; j < end; ++j) {
-            if (*(skIt++)) {
-                continue;
-            }
+        my_worker = std::thread([&]() -> void {
+            SyncData sync; // Allocating within each thread to reduce false sharing.
+            BusyWaiterState<Index_, Float_> state(x); // Make a copy to reduce false sharing.
 
             {
-                Float* left = self_modified.data();
-                Float* right = embedding + setup->tail[j] * ndim;
+                std::lock_guard ilck(init_mut);
+                initialized = true;
+                my_sync = &sync;
+                init_cv.notify_one();
+            }
 
-                Float dist2 = quick_squared_distance(left, right, ndim);
-                const Float pd2b = std::pow(dist2, b);
-                const Float grad_coef = (-2 * a * b * pd2b) / (dist2 * (a * pd2b + 1.0));
-
-                for (int d = 0; d < ndim; ++d, ++left, ++right) {
-                    Float gradient = alpha * clamp(grad_coef * (*left - *right));
-                    *left += gradient;
-                    *right -= gradient;
+            while (true) {
+                while (!sync.ready.load(std::memory_order_acquire)) {
+                    ;
                 }
-            }
-
-            while (seIt != selections.end() && *seIt != -1) {
-                Float* left = self_modified.data();
-                const Float* right = embedding + (*seIt) * ndim;
-
-                Float dist2 = quick_squared_distance(left, right, ndim);
-                const Float grad_coef = 2 * gamma * b / ((0.001 + dist2) * (a * std::pow(dist2, b) + 1.0));
-
-                for (int d = 0; d < ndim; ++d, ++left, ++right) {
-                    *left += alpha * clamp(grad_coef * (*left - *right));
+                if (sync.finished) {
+                    break;
                 }
-                ++seIt;
+                optimize_single_observation(*my_input, state); // this had better be noexcept... no memory allocations, just math.
+                sync.ready.store(false, std::memory_order_release);
             }
-            ++seIt; // get past the -1.
-        }
+        });
+
+        std::unique_lock ilck(init_mut);
+        init_cv.wait(ilck, [&]() -> bool { return initialized; });
     }
-
-private:
-    void loop() {
-        while (true) {
-            while (!ready.load(std::memory_order_acquire)) {
-                ;
-            }
-            if (finished) {
-                break;
-            }
-            run_direct();
-            ready.store(false, std::memory_order_release);
-        }
-    }
-
-public:
-    BusyWaiterThread() {}
-
-    BusyWaiterThread(int ndim_, Float* embedding_, Setup& setup_, Float a_, Float b_, Float gamma_) : 
-        ndim(ndim_),
-        embedding(embedding_),
-        setup(&setup_),
-        a(a_), 
-        b(b_),
-        gamma(gamma_),
-        self_modified(ndim)
-    {}
-
-    void start() {
-        active = true;
-        pool = std::thread(&BusyWaiterThread::loop, this);
-    }
-
+ 
 public:
     ~BusyWaiterThread() {
-        if (active) {
-            finished = true;
-            ready.store(true, std::memory_order_release);
-            pool.join();
+        if (my_sync != NULL) {
+            wait();
+            my_sync->finished = true;
+            my_sync->ready.store(true, std::memory_order_release);
         }
+        my_worker.join();
     }
 
-    BusyWaiterThread(BusyWaiterThread&&) = default;
     BusyWaiterThread& operator=(BusyWaiterThread&&) = default;
-
-    BusyWaiterThread(const BusyWaiterThread& src) :
-        selections(src.selections),
-        skips(src.skips),
-        observation(src.observation),
-
-        ndim(src.ndim),
-        embedding(src.embedding),
-        setup(src.setup),
-        a(src.a), 
-        b(src.b),
-        gamma(src.gamma),
-        alpha(src.alpha),
-
-        self_modified(src.self_modified)
-    {}
-
-    BusyWaiterThread& operator=(const BusyWaiterThread& src) {
-        selections = src.selections;
-        skips = src.skips;
-        observation = src.observation;
-
-        ndim = src.ndim;
-        embedding = src.embedding;
-        setup = src.setup;
-        a = src.a; 
-        b = src.b;
-        gamma = src.gamma;
-        alpha = src.alpha;
-
-        self_modified = src.self_modified;
-    }
+    BusyWaiterThread(BusyWaiterThread&&) = default;
+    BusyWaiterThread& operator=(const BusyWaiterThread&) = delete;
+    BusyWaiterThread(const BusyWaiterThread&) = delete;
 };
 #endif
 
 //#define PRINT false
 
-template<typename Float, class Setup, class Rng>
+template<typename Index_, typename Float_, class Rng_>
 void optimize_layout_parallel(
-    int ndim,
-    Float* embedding, 
-    Setup& setup,
-    Float a, 
-    Float b, 
-    Float gamma,
-    Float initial_alpha,
-    Rng& rng,
-    int epoch_limit,
-    int nthreads
+    const std::size_t num_dim,
+    Float_* const embedding, 
+    EpochData<Index_, Float_>& setup,
+    const Float_ a, 
+    const Float_ b, 
+    const Float_ gamma,
+    const Float_ initial_alpha,
+    Rng_& rng,
+    const int epoch_limit,
+    const int nthreads
 ) {
 #ifndef UMAPPP_NO_PARALLEL_OPTIMIZATION
     auto& n = setup.current_epoch;
-    auto num_epochs = setup.total_epochs;
-    auto limit_epochs = num_epochs;
-    if (epoch_limit> 0) {
-        limit_epochs = std::min(epoch_limit, num_epochs);
+    const auto num_epochs = setup.total_epochs;
+
+    BusyWaiterState<Index_, Float_> state;
+    state.num_dim = num_dim;
+    state.embedding = embedding;
+    state.setup = &setup;
+    state.a = a;
+    state.b = b;
+    state.gamma = gamma;
+    state.self_modified.resize(state.num_dim);
+
+    // We use 'nthreads - 1' busy waiters so that some work runs on the main
+    // thread. This ensures that we don't spin off 'nthreads' and then have the
+    // main thread running the spin lock to compete for CPU usage. Instead, if
+    // all threads are in use, the main thread is also doing useful work.
+    std::vector<BusyWaiterThread<Index_, Float_> > pool;
+    pool.reserve(nthreads - 1);
+    for (int t = 0; t < nthreads - 1; ++t) {
+        pool.emplace_back(state);
     }
 
-    const size_t num_obs = setup.head.size(); 
-    std::vector<int> last_touched(num_obs);
+    auto raw_inputs = sanisizer::create<std::vector<BusyWaiterInput<Index_, Float_> > >(nthreads);
+    BusyWaiterInput<Index_, Float_>* main_input = &(raw_inputs.back());
+    std::vector<BusyWaiterInput<Index_, Float_>*> pool_inputs;
+    pool_inputs.reserve(nthreads - 1);
+    for (int t = 0; t < nthreads - 1; ++t) {
+        pool_inputs.push_back(&(raw_inputs[t]));
+    }
+
+    const Index_ num_obs = setup.cumulative_num_edges.size() - 1; 
+    std::vector<Index_> last_touched_iteration(num_obs);
     std::vector<unsigned char> touch_type(num_obs);
 
-    // We run some things directly in this main thread to avoid excessive busy-waiting.
-    BusyWaiterThread<Float, Setup> staging(ndim, embedding, setup, a, b, gamma);
+    for (; n < epoch_limit; ++n) {
+        const Float_ epoch = n;
+        const Float_ alpha = initial_alpha * (1.0 - epoch / num_epochs);
 
-    int nthreadsm1 = nthreads - 1;
-    std::vector<BusyWaiterThread<Float, Setup> > pool;
-    pool.reserve(nthreadsm1);
-    for (int t = 0; t < nthreadsm1; ++t) {
-        pool.emplace_back(ndim, embedding, setup, a, b, gamma);
-        pool.back().start();
-    }
+        // Iteration is 1-based so as to allow last_touched_iteration[i] = 0 to
+        // mean that it has never been touched. A touch after the first
+        // iteration is instead last_touched_iteration[i] = 1. (We can't use
+        // last_touched_iteration[i] = -1 because Index_ might be unsigned.)
+        Index_ base_iteration = 1;
+        std::fill(last_touched_iteration.begin(), last_touched_iteration.end(), 0);
 
-    std::vector<int> jobs_in_progress;
-
-    for (; n < limit_epochs; ++n) {
-        const Float epoch = n;
-        const Float alpha = initial_alpha * (1.0 - epoch / num_epochs);
-
-        int base_iteration = 0;
-        std::fill(last_touched.begin(), last_touched.end(), -1);
-
-        size_t i = 0;
+        int used_threads = 0;
+        Index_ i = 0;
         while (i < num_obs) {
             bool is_clear = true;
-//            if (PRINT) { std::cout << "size is " << jobs_in_progress.size() << std::endl; }
+//            if (PRINT) { std::cout << "size is " << threads_in_progress.size() << std::endl; }
 
-            for (int t = jobs_in_progress.size(); t < nthreads && i < num_obs; ++t) {
-                staging.alpha = alpha;
-                staging.observation = i;
+            for (int t = used_threads; t < nthreads; ++t) {
+                auto& input = *main_input;
+                input.alpha = alpha;
+                input.observation = i;
 
                 // Tapping the RNG here in the serial section.
-                auto& selections = staging.selections;
-                selections.clear();
-                auto& skips = staging.skips;
-                skips.clear();
+                auto& ns_selections = input.negative_sample_selections;
+                ns_selections.clear();
+                auto& ns_count = input.negative_sample_count;
+                ns_count.clear();
 
-                const int self_iteration = i;
+                const Index_ self_iteration = i + 1; // remember, iterations are 1-based.
                 constexpr unsigned char READONLY = 0;
                 constexpr unsigned char WRITE = 1;
 
                 {
-                    auto& touched = last_touched[i];
+                    auto& touched = last_touched_iteration[i];
                     auto& ttype = touch_type[i];
 //                    if (PRINT) { std::cout << "SELF: " << i << ": " << touched << " (" << ttype << ")" << std::endl; }
                     if (touched >= base_iteration) {
@@ -433,17 +434,17 @@ void optimize_layout_parallel(
                     ttype = WRITE;
                 }
 
-                const size_t start = (i == 0 ? 0 : setup.head[i-1]), end = setup.head[i];
-                for (size_t j = start; j < end; ++j) {
-                    bool skip = setup.epoch_of_next_sample[j] > epoch;
-                    skips.push_back(skip);
-                    if (skip) {
+                const auto start = setup.cumulative_num_edges[i], end = setup.cumulative_num_edges[i + 1];
+                input.edge_target_index_start = start;
+                for (auto j = start; j < end; ++j) {
+                    if (setup.epoch_of_next_sample[j] > epoch) {
+                        ns_count.push_back(skip_ns_sentinel);
                         continue;
                     }
 
                     {
-                        auto neighbor = setup.tail[j];
-                        auto& touched = last_touched[neighbor];
+                        const auto neighbor = setup.edge_targets[j];
+                        auto& touched = last_touched_iteration[neighbor];
                         auto& ttype = touch_type[neighbor];
 //                        if (PRINT) { std::cout << "\tNEIGHBOR: " << neighbor << ": " << touched << " (" << ttype << ")" << std::endl; }
                         if (touched >= base_iteration) {
@@ -456,17 +457,18 @@ void optimize_layout_parallel(
                         ttype = WRITE;
                     }
 
-                    const size_t num_neg_samples = (epoch - setup.epoch_of_next_negative_sample[j]) * 
-                        setup.negative_sample_rate / setup.epochs_per_sample[j]; 
+                    const auto prior_size = ns_selections.size();
+                    const Float_ epochs_per_negative_sample = setup.epochs_per_sample[j] / setup.negative_sample_rate;
+                    const int num_neg_samples = (epoch - setup.epoch_of_next_negative_sample[j]) / epochs_per_negative_sample; // cast is known to be safe, see initialize().
 
-                    for (size_t p = 0; p < num_neg_samples; ++p) {
-                        size_t sampled = aarand::discrete_uniform(rng, num_obs);
+                    for (int p = 0; p < num_neg_samples; ++p) {
+                        const Index_ sampled = aarand::discrete_uniform(rng, num_obs);
                         if (sampled == i) {
                             continue;
                         }
-                        selections.push_back(sampled);
+                        ns_selections.push_back(sampled);
 
-                        auto& touched = last_touched[sampled];
+                        auto& touched = last_touched_iteration[sampled];
                         auto& ttype = touch_type[sampled];
 //                        if (PRINT) { std::cout << "\t\tSAMPLED: " << sampled << ": " << touched << " (" << ttype << ")" << std::endl; }
                         if (touched >= base_iteration) { 
@@ -484,10 +486,9 @@ void optimize_layout_parallel(
                         }
                     }
 
-                    selections.push_back(-1);
-
+                    ns_count.push_back(ns_selections.size() - prior_size);
                     setup.epoch_of_next_sample[j] += setup.epochs_per_sample[j];
-                    setup.epoch_of_next_negative_sample[j] = epoch;
+                    setup.epoch_of_next_negative_sample[j] += num_neg_samples * epochs_per_negative_sample;
                 }
 
                 if (!is_clear) {
@@ -498,57 +499,58 @@ void optimize_layout_parallel(
                     // 'base_iteration'. This ensures that the flags are properly
                     // set for the next round, under the expectation that the
                     // pending thread becomes the first thread.
-                    for (auto s : selections) {
-                        if (s != -1) {
-                            auto& touched = last_touched[s];
-                            if (touched != self_iteration) {
-                                touched = self_iteration;
-                                touch_type[s] = READONLY;
-                            }
+                    for (auto s : ns_selections) {
+                        auto& touched = last_touched_iteration[s];
+                        if (touched != self_iteration) {
+                            touched = self_iteration;
+                            touch_type[s] = READONLY;
                         }
                     }
                     break;
                 } 
 
-                // Submitting if it's not the final job, otherwise just running it directly.
-                // This avoids a busy-wait on the main thread that uses up an extra CPU.
-                if (t < nthreadsm1) {
-                    const int thread_index = i % nthreadsm1;
-                    pool[thread_index].migrate_parameters(staging);
-                    pool[thread_index].run();
-                    jobs_in_progress.push_back(thread_index);
+                if (t + 1 == nthreads) {
+                    // If we saturate the number of threads, we run the last task
+                    // on the main thread to ensure that the main thread's spinlock
+                    // won't compete other threads for with CPU time.
+                    optimize_single_observation(*main_input, state);
                 } else {
-                    staging.run_direct();
-                    staging.transfer_coordinates();
+                    std::swap(pool_inputs[t], main_input);
+                    pool[t].run(*(pool_inputs[t]));
+                    ++used_threads;
                 }
 
                 ++i;
+                if (i == num_obs) {
+                    break;
+                }
             }
 
             // Waiting for all the jobs that were submitted.
-            for (auto job : jobs_in_progress) {
-                pool[job].wait();
-                pool[job].transfer_coordinates();
+            for (int t = 0; t < used_threads; ++t) {
+                pool[t].wait();
             }
-            jobs_in_progress.clear();
 
 //            if (PRINT) { std::cout << "###################### OK ##########################" << std::endl; }
 
-            base_iteration = i;
+            base_iteration = i + 1; // remember, iterations are 1-based.
+
+            // If an observation has a conflict that causes us to break out
+            // early, we launch its job on the first thread once all the
+            // previous conflicting jobs have finished.
             if (!is_clear) {
-                const int thread_index = i % nthreadsm1;
-                pool[thread_index].migrate_parameters(staging);
-                pool[thread_index].run();
-                jobs_in_progress.push_back(thread_index);
+                std::swap(pool_inputs[0], main_input);
+                pool[0].run(*(pool_inputs[0]));
+                used_threads = 1;
                 ++i;
+            } else {
+                used_threads = 0;
             }
         }
 
-        for (auto job : jobs_in_progress) {
-            pool[job].wait();
-            pool[job].transfer_coordinates();
+        for (int t = 0; t < used_threads; ++t) {
+            pool[t].wait();
         }
-        jobs_in_progress.clear();
     }
 
     return;

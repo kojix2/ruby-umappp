@@ -2,7 +2,7 @@
 
 require "numo/narray"
 require_relative "umappp/version"
-require_relative "umappp/umappp"
+require "umappp/umappp"
 
 # Uniform Manifold Approximation and Projection
 module Umappp

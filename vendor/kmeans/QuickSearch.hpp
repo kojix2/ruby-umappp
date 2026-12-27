@@ -5,174 +5,338 @@
 #include <random>
 #include <limits>
 #include <cmath>
-#include <tuple>
-#include <iostream>
+#include <queue>
+#include <cstddef>
+#include <type_traits>
+#include <array>
+
+#include "sanisizer/sanisizer.hpp"
+
+#include "utils.hpp"
 
 namespace kmeans {
 
-/* Adapted from http://stevehanov.ca/blog/index.php?id=130 */
-template<typename DATA_t = double, typename CLUSTER_t = int> 
+namespace internal {
+
+/************************************************************
+ *** Implementation adapted from knncolle::VptreePrebuilt ***
+ ************************************************************/
+
+template<typename Float_, typename Index_>
 class QuickSearch {
 private:
-    int num_dim;
-    CLUSTER_t num_obs;
-    const DATA_t* reference;
+    std::size_t my_dim;
+    Index_ my_pts;
 
-    static DATA_t normalize(DATA_t x) {
-        return std::sqrt(x);
-    }
+    struct BuildHistory {
+        BuildHistory(Index_ lower, Index_ upper, Index_* right) : right(right), lower(lower), upper(upper) {}
+        Index_* right; // This is a pointer to the 'Node::right' of the parent of the node-to-be-added.
+        Index_ lower, upper; // Lower and upper ranges of the items in the node-to-be-added.
+    };
 
-    static DATA_t raw_distance(const DATA_t* x, const DATA_t* y, int ndim) {
-        DATA_t output = 0;
-        for (int i = 0; i < ndim; ++i, ++x, ++y) {
-            output += (*x - *y) * (*x - *y);
+    typedef std::pair<Float_, Index_> DataPoint; 
+    std::vector<DataPoint> my_items;
+    std::vector<BuildHistory> my_history;
+    std::mt19937_64 my_rng;
+
+    // Normally, 'left' or 'right' must be > 0, as the first node in 'nodes' is
+    // the root and cannot be referenced from other nodes. This means that we
+    // can use 0 as a sentinel to indicate that no child exists here.
+    static constexpr Index_ TERMINAL = 0;
+
+    // Single node of a VP tree. 
+    struct Node {
+        Float_ radius = 0;
+
+        // Original index of current vantage point, defining the center of the node.
+        Index_ index = 0;
+
+        // Node index of the next vantage point for all children no more than 'threshold' from the current vantage point.
+        Index_ left = TERMINAL;
+
+        // Node index of the next vantage point for all children no less than 'threshold' from the current vantage point.
+        Index_ right = TERMINAL; 
+    };
+
+    std::vector<Node> my_nodes;
+
+    std::vector<Float_> my_data;
+
+public:
+    template<typename Query_>
+    static Float_ raw_distance(const Float_* const x, const Query_* const y, const std::size_t ndim) {
+        Float_ output = 0;
+        for (I<decltype(ndim)> d = 0; d < ndim; ++d) {
+            const Float_ delta = x[d] - static_cast<Float_>(y[d]); // cast to ensure consistent precision regardless of Query_.
+            output += delta * delta;
         }
         return output;
     }
 
-private:
-    typedef int NodeIndex_t;
-    static const NodeIndex_t LEAF_MARKER=-1;
-
-    // Single node of a VP tree (has a point and radius; left children are closer to point than the radius)
-    struct Node {
-        DATA_t threshold;  // radius 
-        CLUSTER_t index; // original index of current vantage point 
-        NodeIndex_t left;  // node index of the next vantage point for all children closer than 'threshold' from the current vantage point
-        NodeIndex_t right; // node index of the next vantage point for all children further than 'threshold' from the current vantage point
-        Node(NodeIndex_t i=0) : threshold(0), index(i), left(LEAF_MARKER), right(LEAF_MARKER) {}
-    };
-    std::vector<Node> nodes;
-
-    typedef std::tuple<CLUSTER_t, const DATA_t*, DATA_t> DataPoint; // internal distances computed using "DATA_t" type, even if output is returned with DISTANCE_t.
-
-    template<class SAMPLER>
-    NodeIndex_t buildFromPoints(NodeIndex_t lower, NodeIndex_t upper, std::vector<DataPoint>& items, SAMPLER& rng) {
-        if (upper == lower) {     // indicates that we're done here!
-            return LEAF_MARKER;
+    void build(const Float_* coords) {
+        sanisizer::reserve(my_items, my_pts);
+        my_items.clear();
+        for (Index_ i = 0; i < my_pts; ++i) {
+            my_items.emplace_back(0, i);
         }
 
-        NodeIndex_t pos = nodes.size();
-        nodes.resize(pos + 1);
-        Node& node=nodes.back();
-            
-        int gap = upper - lower;
-        if (gap > 1) {      // if we did not arrive at leaf yet
+        // Nodes are already reserved ahead of time to avoid allocations that could invalidate pointers.
+        sanisizer::reserve(my_nodes, my_pts);
+        my_nodes.clear();
 
-            /* Choose an arbitrary point and move it to the start of the [lower, upper)
-             * interval in 'items'; this is our new vantage point.
-             * 
-             * Yes, I know that the modulo method does not provide strictly
-             * uniform values but statistical correctness doesn't really matter
-             * here... but reproducibility across platforms does matter, and
-             * std::uniform_int_distribution is implementation-dependent!
-             */
-            NodeIndex_t i = static_cast<NodeIndex_t>(rng() % gap + lower);
-            std::swap(items[lower], items[i]);
-            const auto& vantage = items[lower];
+        // We're assuming that lower < upper at each loop. This requires some protection at the call site when nobs = 0, see the constructor.
+        my_history.clear();
+        Index_ lower = 0, upper = my_pts;
+        while (1) {
+            my_nodes.emplace_back();
+            Node& node = my_nodes.back(); 
+
+            const Index_ gap = upper - lower;
+            assert(gap > 0);
+            if (gap == 1) { // i.e., we're at a leaf.
+                const auto& leaf = my_items[lower];
+                node.index = leaf.second;
+
+                // If we're at a leaf, we've finished this particular branch of the tree, so we can start rolling back through history.
+                if (my_history.empty()) {
+                    return;
+                }
+                *(my_history.back().right) = my_nodes.size();
+                lower = my_history.back().lower;
+                upper = my_history.back().upper;
+                my_history.pop_back();
+                continue;
+            }
+
+            // Choose an arbitrary point and move it to the start of the [lower, upper) interval in 'my_items'; this is our new vantage point.
+            // Yes, I know that the modulo method does not provide strictly uniform values but statistical correctness doesn't really matter here,
+            // and I don't want std::uniform_int_distribution's implementation-specific behavior.
+            const Index_ vp = (my_rng() % gap + lower);
+            std::swap(my_items[lower], my_items[vp]);
+            const auto& vantage = my_items[lower];
+            node.index = vantage.second;
+            const auto vantage_ptr = coords + sanisizer::product_unsafe<std::size_t>(vantage.second, my_dim);
 
             // Compute distances to the new vantage point.
-            const DATA_t* ref = std::get<1>(vantage);
-            for (size_t i = lower + 1; i < upper; ++i) {
-                const DATA_t* loc = std::get<1>(items[i]);
-                std::get<2>(items[i]) = raw_distance(ref, loc, num_dim);
+            // We +1 to exclude the vantage point itself, obviously.
+            const Index_ lower_p1 = lower + 1;
+            for (Index_ i = lower_p1 ; i < upper; ++i) {
+                const auto loc = coords + sanisizer::product_unsafe<std::size_t>(my_items[i].second, my_dim);
+                my_items[i].first = raw_distance(vantage_ptr, loc, my_dim);
             }
 
-            // Partition around the median distance from the vantage point.
-            NodeIndex_t median = lower + gap/2;
-            std::nth_element(items.begin() + lower + 1, items.begin() + median, items.begin() + upper,
-                [&](const DataPoint& left, const DataPoint& right) -> bool {
-                    return std::get<2>(left) < std::get<2>(right);
-                }
-            );
-           
-            // Threshold of the new node will be the distance to the median
-            node.threshold = normalize(std::get<2>(items[median]));
+            if (gap > 2) {
+                // Partition around the median distance from the vantage point.
+                const Index_ median = lower_p1 + (gap - 1)/2;
+                std::nth_element(my_items.begin() + lower_p1, my_items.begin() + median, my_items.begin() + upper);
 
-            // Recursively build tree
-            node.index = std::get<0>(vantage);
-            node.left = buildFromPoints(lower + 1, median, items, rng);
-            node.right = buildFromPoints(median, upper, items, rng);
-        } else {
-            node.index = std::get<0>(items[lower]);
-        }
-        
-        return pos;
-    }
+                // Radius of the new node will be the distance to the median.
+                node.radius = std::sqrt(my_items[median].first);
 
-private:
-    template<typename INPUT_t>
-    void search_nn(NodeIndex_t curnode_index, const INPUT_t* target, CLUSTER_t& closest, DATA_t& tau) const { 
-        if (curnode_index == LEAF_MARKER) { // indicates that we're done here
-            return;
-        }
-        
-        // Compute distance between target and current node
-        const auto& curnode=nodes[curnode_index];
-        DATA_t dist = normalize(raw_distance(reference + curnode.index * num_dim, target, num_dim));
+                // The next iteration will process the left node (i.e., inside the ball).
+                // We store the boundaries of the yet-to-be-added right node to the history for later processing.
+                my_history.emplace_back(median, upper, &(node.right));
+                node.left = my_nodes.size();
+                lower = lower_p1;
+                upper = median;
 
-        // If current node within radius tau
-        if (dist < tau) {
-            closest = curnode.index;
-            tau = dist;
-        }
+            } else {
+                // Here we only have one child, as this node has two points and one of them was already used as the vantage point.
+                // So the other point is used directly as the right node.
+                const Index_ median = lower_p1;
+                node.radius = std::sqrt(my_items[median].first);
+                node.right = my_nodes.size();
+                lower = median;
 
-        // Return if we arrived at a leaf
-        if (curnode.left == LEAF_MARKER && curnode.right == LEAF_MARKER) {
-            return;
-        }
-        
-        // If the target lies within the radius of ball
-        if (dist < curnode.threshold) {
-            if (dist - tau <= curnode.threshold) {         // if there can still be neighbors inside the ball, recursively search left child first
-                search_nn(curnode.left, target, closest, tau);
-            }
-            
-            if (dist + tau >= curnode.threshold) {         // if there can still be neighbors outside the ball, recursively search right child
-                search_nn(curnode.right, target, closest, tau);
-            }
-        
-        // If the target lies outsize the radius of the ball
-        } else {
-            if (dist + tau >= curnode.threshold) {         // if there can still be neighbors outside the ball, recursively search right child first
-                search_nn(curnode.right, target, closest, tau);
-            }
-            
-            if (dist - tau <= curnode.threshold) {         // if there can still be neighbors inside the ball, recursively search left child
-                search_nn(curnode.left, target, closest, tau);
+                // Several points worth mentioning here:
+                // - No need to set upper, as we'd end up just doing upper = upper and clang complains.
+                // - This code allows us to get a node where left = TERMINAL and right != TERMINAL, but the opposite is impossible.
+                //   This fact is exploited in search_best() for some minor optimizations.
             }
         }
     }
 
 public:
-    QuickSearch(CLUSTER_t ndim, CLUSTER_t nobs, const DATA_t* vals) : num_dim(ndim), num_obs(nobs), reference(vals) {
-        std::vector<DataPoint> items;
-        items.reserve(num_obs);
-        auto ptr = vals;
-        for (CLUSTER_t i = 0; i < num_obs; ++i, ptr += num_dim) {
-            items.push_back(DataPoint(i, ptr, 0));
+    QuickSearch(const std::size_t num_dim, const Index_ num_pts) : 
+        my_dim(num_dim),
+        my_pts(num_pts),
+        my_rng([&]() {
+            // Statistical correctness doesn't matter (aside from tie breaking)
+            // so we'll just use a deterministically 'random' number to ensure
+            // we get the same ties for any given dataset but a different stream
+            // of numbers between datasets. Casting to get well-defined overflow.
+            typedef std::mt19937_64 Engine;
+            const typename std::make_unsigned<typename Engine::result_type>::type base = 1234567890, m1 = my_pts, m2 = my_dim;
+            return base * m1 +  m2;
+        }()),
+        my_data(sanisizer::product<I<decltype(my_data.size())> >(my_dim, my_pts))
+    {
+    }
+
+    void reset(const Float_* const data) {
+        if (my_pts == 0) {
+            return;
         }
 
-        nodes.reserve(num_obs);
-        std::mt19937_64 rand(1234567890); // seed doesn't really matter, we don't need statistical correctness here.
-        buildFromPoints(0, num_obs, items, rand);
-        return;
+        build(data);
+
+        // Copying the data over in order of occurence in the tree, for more cache-friendliness.
+        for (Index_ i = 0; i < my_pts; ++i) {
+            std::copy_n(
+                data + sanisizer::product_unsafe<std::size_t>(my_nodes[i].index, my_dim),
+                my_dim,
+                my_data.data() + sanisizer::product_unsafe<std::size_t>(i, my_dim)
+            );
+        }
     }
 
-    CLUSTER_t find(const DATA_t* query) const {
-        DATA_t tau = std::numeric_limits<DATA_t>::max();
-        CLUSTER_t closest = 0;
-        search_nn(0, query, closest, tau);
-        return closest;
+public:
+    struct Workspace {
+        std::vector<std::pair<bool, Index_> > history;
+    };
+
+    auto new_workspace() const {
+        return Workspace();
     }
 
-    std::pair<CLUSTER_t, DATA_t> find_with_distance(const DATA_t* query) const {
-        DATA_t tau = std::numeric_limits<DATA_t>::max();
-        CLUSTER_t closest = 0;
-        search_nn(0, query, closest, tau);
-        return std::make_pair(closest, tau);
+private:
+    static bool can_progress_left(const Node& node, const Float_ dist_to_vp, const Float_ threshold) {
+        return node.left != TERMINAL && dist_to_vp - threshold <= node.radius; 
+    }
+
+    static bool can_progress_right(const Node& node, const Float_ dist_to_vp, const Float_ threshold) {
+        // Using >= in the triangle inequality as there are some points that lie on the surface of the ball but are considered 'outside' the ball,
+        // e.g., the median point itself as well as anything with a tied distance.
+        return node.right != TERMINAL && dist_to_vp + threshold >= node.radius; 
+    }
+
+    template<typename Query_, class Store_> 
+    void search_best(const Query_* query, Store_ store, Workspace& work) const { 
+        work.history.clear();
+        Index_ curnode_offset = 0;
+        Float_ max_dist = std::numeric_limits<Float_>::max();
+
+        while (1) {
+            auto nptr = my_data.data() + sanisizer::product_unsafe<std::size_t>(curnode_offset, my_dim);
+            const Float_ dist_to_vp = std::sqrt(raw_distance(nptr, query, my_dim));
+
+            const auto& curnode = my_nodes[curnode_offset];
+            if (dist_to_vp <= max_dist) {
+                max_dist = store(curnode.index, dist_to_vp);
+            }
+
+            if (dist_to_vp < curnode.radius) {
+                // If the target lies within the radius of ball, chances are that its neighbors also lie inside the ball.
+                // So we check the points inside the ball first (i.e., left node) to try to shrink max_dist as fast as possible.
+
+                // A quirk here is that, if dist_to_vp < curnode.radius, then can_progress_left must be true if curnode.left != TERMINAL.
+                // So we don't bother to compute the full function.
+                const bool can_left = curnode.left != TERMINAL;
+                const bool can_right = can_progress_right(curnode, dist_to_vp, max_dist);
+
+                if (can_left) {
+                    if (can_right) {
+                        work.history.emplace_back(false, curnode_offset);
+                    }
+                    curnode_offset = curnode.left;
+                    continue;
+                } else if (can_right) {
+                    curnode_offset = curnode.right;
+                    continue;
+                }
+
+            } else {
+                // Otherwise, if the target lies at or outside the radius of the ball, chances are its neighbors also lie outside the ball.
+                // So we check the points outside the ball first (i.e., right node) to try to shrink max_dist as fast as possible.
+
+                // A quirk here is that, if dist_to_vp >= curnode.radius, then can_progress_right must be true if curnode.right != TERMINAL.
+                // So we don't bother to compute the full function.
+                const bool can_right = curnode.right != TERMINAL;
+                const bool can_left = can_progress_left(curnode, dist_to_vp, max_dist);
+
+                if (can_right) {
+                    if (can_left) {
+                        work.history.emplace_back(true, curnode_offset);
+                    }
+                    curnode_offset = curnode.right;
+                    continue;
+                } else {
+                    // The manner of construction of the VP tree prevents the existence of a node where right == TERMINAL but left != TERMINAL.
+                    // As such, there's no need to consider the 'else if (can_left) {' condition that we would otherwise expect for symmetry with the inside-ball code.
+                    assert(!can_left);
+                }
+            }
+
+            // We don't have anything else to do here, so we move back to the last branching node in our history. 
+            if (work.history.empty()) {
+                return;
+            }
+
+            auto& histinfo = work.history.back(); 
+            if (!histinfo.first) {
+                curnode_offset = my_nodes[histinfo.second].right; 
+            } else {
+                curnode_offset = my_nodes[histinfo.second].left;
+            }
+            work.history.pop_back();
+        }
+    }
+
+public:
+    template<bool test_ = false, typename Query_>
+    auto find(const Query_* const query, Workspace& work) const {
+        std::pair<Float_, Index_> closest{ std::numeric_limits<Float_>::max(), std::numeric_limits<Index_>::max() };
+        search_best(
+            query, 
+            [&](Index_ index, Float_ dist) -> Float_ {
+                // We use min() on pairs here to handle ties.
+                // Specifically, on tied distances, we favor the point with the lower 'index'.
+                std::pair<Float_, Index_> candidate { dist, index };
+                if (candidate < closest) {
+                    closest = candidate;
+                }
+                return dist;
+            },
+            work
+        );
+
+        if constexpr(test_) {
+            return std::pair<Index_, Float_>{ closest.second, closest.first };
+        } else {
+            return closest.second;
+        }
+    }
+
+    template<typename Query_>
+    std::array<Index_, 2> find2(const Query_* query, Workspace& work) const {
+        // Storing our history as pairs so that comparison will consider the index in the presence of tied distances. 
+        std::pair<Float_, Index_> closest{ std::numeric_limits<Float_>::max(), std::numeric_limits<Index_>::max() };
+        std::pair<Float_, Index_> second_closest{ std::numeric_limits<Float_>::max(), std::numeric_limits<Index_>::max() };
+
+        search_best(
+            query,
+            [&](Index_ index, Float_ dist) -> Float_ {
+                std::pair<Float_, Index_> candidate { dist, index };
+                if (candidate < closest) {
+                    second_closest = closest;
+                    closest = candidate;
+                    return second_closest.first;
+                } else {
+                    if (candidate < second_closest) {
+                        second_closest = candidate;
+                    }
+                    return dist;
+                }
+            },
+            work
+        );
+
+        // Better be more than two points, otherwise the second is set to the placeholder value!
+        return std::array<Index_, 2>{ closest.second, second_closest.second };
     }
 };
+
+}
 
 }
 

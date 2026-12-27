@@ -31,6 +31,8 @@ class UmapppTest < Test::Unit::TestCase
     ]
 
     assert_equal expected_keys.sort, params.keys.map(&:to_sym).sort
+    assert_in_delta 0.01, params[:min_dist], 1e-8
+    assert_equal(-1, params[:num_epochs])
   end
 
   test "run" do
@@ -78,6 +80,25 @@ class UmapppTest < Test::Unit::TestCase
     assert_nothing_raised do
       Umappp.run(embedding, initialize: :spectral)
     end
+  end
+
+  test "spectral initialization falls back for small datasets" do
+    data = [[0.0, 1.0], [2.0, 3.0]]
+
+    random = Umappp.run(data, initialize: :random, num_epochs: 0)
+    spectral = Umappp.run(data, initialize: :spectral, num_epochs: 0)
+    spectral_only = Umappp.run(data, initialize: :spectral_only, num_epochs: 0)
+
+    assert_equal random.to_a, spectral.to_a
+    assert_equal [[0.0, 0.0], [0.0, 0.0]], spectral_only.to_a
+  end
+
+  test "automatic parameters accept their legacy sentinel values" do
+    data = Numo::SFloat.new(20, 5).rand
+    expected = Umappp.run(data, initialize: :random)
+    actual = Umappp.run(data, initialize: :random, a: 0, b: 0, num_epochs: -1)
+
+    assert_equal expected.to_a, actual.to_a
   end
 
   test "run with invalid initialize symbol" do

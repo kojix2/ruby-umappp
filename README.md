@@ -3,14 +3,14 @@
 [![test](https://github.com/kojix2/ruby-umappp/actions/workflows/ci.yml/badge.svg)](https://github.com/kojix2/ruby-umappp/actions/workflows/ci.yml)
 [![Gem Version](https://badge.fury.io/rb/umappp.svg)](https://badge.fury.io/rb/umappp)
 
-🗺️ [Umappp](https://github.com/LTLA/umappp) - Uniform Manifold Approximation and Projection - for Ruby
+🗺️ [Umappp](https://github.com/libscran/umappp) - Uniform Manifold Approximation and Projection - for Ruby
 
 ![image](https://user-images.githubusercontent.com/5798442/155692246-fa8e0fb0-33c2-4265-a1bf-228d4f80ebdb.png)
 
 > Uniform Manifold Approximation and Projection (UMAP) is a dimension reduction technique that can be used for visualisation similarly to t-SNE, but also for general non-linear dimension reduction.
 > ([original UMAP documentation](https://umap-learn.readthedocs.io/en/latest/index.html))
 
-- Ruby Umappp is a wrapper library for [C++ Umappp library](https://github.com/LTLA/umappp) created by Aaron Lun
+- Ruby Umappp is a wrapper library for [C++ Umappp library](https://github.com/libscran/umappp) created by Aaron Lun
 - Compatible with [yaumap](https://github.com/LTLA/yaumap)
 - Support [Numo::NArray Alternative](https://github.com/yoshoku/numo-narray-alt)
 
@@ -20,7 +20,7 @@
 gem install umappp
 ```
 
-- [OpenMP](https://www.openmp.org) is required for multithreading.
+- Building the gem requires a C++17 compiler.
 
 ## Usage
 
@@ -41,7 +41,8 @@ Available parameters and their default values
 
 (The defaults are obtained from the underlying C++ Umappp
 library via `Umappp.default_parameters` and may change when
-the bundled Umappp version is updated.)
+the bundled Umappp version is updated. The wrapper preserves the
+Ruby defaults for `min_dist` and the automatic options.)
 
 | parameters           | default value                      |
 | -------------------- | ---------------------------------- |
@@ -56,12 +57,13 @@ the bundled Umappp version is updated.)
 | b                    | 0                                  |
 | repulsion_strength   | 1                                  |
 | initialize           | Umappp::InitMethod::SPECTRAL       |
-| num_epochs           | 500                                |
+| num_epochs           | -1 (automatic)                     |
 | learning_rate        | 1                                  |
 | negative_sample_rate | 5                                  |
 | num_neighbors        | 15                                 |
 | seed                 | 1234567890                         |
-| num_threads          | 1 (OpenMP required)                |
+| num_threads          | 1                                  |
+| parallel_optimization | false                             |
 
 For the `initialize` parameter, this gem currently accepts the
 symbols `:spectral`, `:spectral_only`, `:random` and `:none`,
@@ -76,41 +78,27 @@ bundle exec rake compile
 bundle exec rake test
 ```
 
-Update LTLA/umappp
-
-Requires cmake to run
+Refresh the bundled C++ headers from the release tags in `script/vendor.sh`.
+The script requires Bash and Git. Gem installation compiles the bundled
+headers locally.
 
 ```
-cd script
-./vendor.sh
+./script/vendor.sh
 ```
 
 ### Ruby dependencies
 
-- [rice](https://github.com/jasonroelofs/rice) - Ruby Interface for C++ Extensions
-- [numo.hpp](https://github.com/ankane/numo.hpp) - C++ header for Numo and Rice
+- [Rice](https://github.com/ruby-rice/rice) for the C++ extension
+- [Numo::NArray Alternative](https://github.com/yoshoku/numo-narray-alt) for numerical arrays
+- [numo.hpp](https://github.com/ankane/numo.hpp) for the C++ interface to Numo
 
 ### Umappp dependencies
 
-This Gem is a wrapper for [Umappp](https://github.com/LTLA/umappp). We store and distribute Umappp and other dependent C++ code in the Vendor directory. Umappp is compiled when the Gem is installed. Umappp's C++ modules have complex dependencies as shown in the figure below. It is not a good idea to manage them manually. Use `script/vendor.sh` to update them automatically. This actually runs cmake and moves the required directories to the vendor directory.
-
-```mermaid
-graph TD;
-    id1(eigen)-->CppIrlba;
-    aarand-->CppIrlba;
-    Annoy-->knncolle;
-    hnswlib-->knncolle;
-    CppKmeans-->knncolle;
-    aarand-->CppKmeans;
-    powerit-->CppKmeans;
-    aarand-->powerit;
-    knncolle-->umappp;
-    aarand-->umappp;
-    CppIrlba-->umappp;
-    style id1 fill:#f9f,stroke:#333
-```
-
-All modules except eigen are the work of Aaron Lun.
+The gem bundles [Umappp](https://github.com/libscran/umappp), Eigen, and the
+header-only libraries for spectral initialization, threading, and neighbor
+search. The Ruby `:annoy` and `:vptree` options use the Annoy and KMKNN
+adapters, respectively. See `script/vendor.sh` for the release tags and
+`vendor/licenses` for the upstream licenses.
 
 ## Contributing
 
@@ -124,4 +112,4 @@ Welcome!
 
 - As for the code I wrote, it is BSD 2-Clause (or MIT).
 - The license of Umappp for C++ by Aaron Lun is BSD 2-Clause.
-- For other codes, please check on your own. (There are many dependencies)
+- The bundled C++ dependencies include their licenses in `vendor/licenses`.

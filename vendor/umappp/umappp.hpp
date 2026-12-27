@@ -3,11 +3,17 @@
 
 /**
  * @file umappp.hpp
- *
- * @brief Overall header for the **umappp** library.
- * This allows for a reasonably intuitive `#include "umappp/umappp.hpp"` call to include the library.
+ * @brief Umbrella header for the **umappp** library.
  */
 
-#include "Umap.hpp"
+#include "Options.hpp"
+#include "Status.hpp"
+#include "initialize.hpp"
+
+/**
+ * @namespace umappp
+ * @brief Functions for creating UMAP embeddings.
+ */
+namespace umappp {}
 
 #endif

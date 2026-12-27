@@ -2,29 +2,30 @@
 #define UMAPPP_COMBINE_NEIGHBOR_SETS_HPP
 
 #include <vector>
-#include <limits>
-#include <cmath>
 #include <algorithm>
-#include <numeric>
+#include <type_traits>
+
+#include "sanisizer/sanisizer.hpp"
 
 #include "NeighborList.hpp"
+#include "utils.hpp"
 
 namespace umappp {
 
-template<typename Float>
-void combine_neighbor_sets(NeighborList<Float>& x, Float mix_ratio = 1) {
-    std::vector<size_t> last(x.size());
-    std::vector<size_t> original(x.size());
+template<typename Index_, typename Float_>
+void combine_neighbor_sets(NeighborList<Index_, Float_>& x, const Float_ mix_ratio) {
+    const Index_ num_obs = x.size(); // assume that Index_ is large enough to store the number of observations.
+    auto last = sanisizer::create<std::vector<Index_> >(num_obs);
+    auto original = sanisizer::create<std::vector<Index_> >(num_obs);
 
-    for (size_t i = 0; i < x.size(); ++i) {
+    for (Index_ i = 0; i < num_obs; ++i) {
         auto& current = x[i];
         std::sort(current.begin(), current.end()); // sorting by ID, see below.
         original[i] = x[i].size();
     }
 
-    for (size_t first = 0; first < x.size(); ++first) {
-        auto& current = x[first];
-        const int desired = first;
+    for (Index_ i = 0; i < num_obs; ++i) {
+        auto& current = x[i];
 
         // Looping through the neighbors and searching for self in each
         // neighbor's neighbors. As each inner vector in 'x' is sorted,
@@ -34,14 +35,17 @@ void combine_neighbor_sets(NeighborList<Float>& x, Float mix_ratio = 1) {
             auto& target = x[y.first];
             auto& curlast = last[y.first];
             const auto& limits = original[y.first];
-            while (curlast < limits && target[curlast].first < desired) {
+            while (curlast < limits && target[curlast].first < i) {
                 ++curlast;
             }
 
-            if (curlast < limits && target[curlast].first == desired) {
-                if (desired < y.first) { // don't average it twice.
-                    Float product = y.second * target[curlast].second;
-                    Float prob_final;
+            if (curlast < limits && target[curlast].first == i) {
+                // If i > y.first, then this would have already been done in a
+                // previous iteration of the outermost loop where i and y.first
+                // swap values. So we skip this to avoid adding it twice.
+                if (i < y.first) { 
+                    const Float_ product = y.second * target[curlast].second;
+                    Float_ prob_final;
 
                     if (mix_ratio == 1) {
                         prob_final = y.second + target[curlast].second - product;
@@ -56,12 +60,12 @@ void combine_neighbor_sets(NeighborList<Float>& x, Float mix_ratio = 1) {
                 }
             } else {
                 if (mix_ratio == 1) {
-                    target.emplace_back(desired, y.second);
+                    target.emplace_back(i, y.second);
                 } else if (mix_ratio == 0) {
-                    y.second = 0; // mark for deletion.
+                    y.second = 0; // mark for deletion once the loop is done; we can't do it here as we would invalid 'last' and 'original'. 
                 } else {
                     y.second *= mix_ratio;
-                    target.emplace_back(desired, y.second);
+                    target.emplace_back(i, y.second);
                 }
             }
         }
@@ -69,15 +73,19 @@ void combine_neighbor_sets(NeighborList<Float>& x, Float mix_ratio = 1) {
 
     // Removing zero probabilities.
     if (mix_ratio == 0) {
-        for (auto& current : x) {
-            typename std::remove_reference<decltype(current)>::type replacement;
-            replacement.reserve(current.size());
-            for (const auto& y : current) {
-                if (y.second) {
-                    replacement.push_back(y);
+        for (Index_ i = 0; i < num_obs; ++i) {
+            auto& current = x[i];
+            auto current_size = current.size();
+            I<decltype(current_size)> counter = 0;
+            for (I<decltype(current_size)> j = 0; j < current_size; ++j) {
+                if (current[j].second != 0) {
+                    if (counter != j) {
+                        current[counter] = current[j];
+                    }
+                    ++counter;
                 }
             }
-            std::swap(current, replacement);
+            current.resize(counter);
         }
     }
 

@@ -4,95 +4,117 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <algorithm>
+#include <numeric>
+#include <type_traits>
 
 /**
  * @file aarand.hpp
- *
- * @brief Collection of random distribution functions.
+ * @brief Aaron's random distribution functions.
  */
 
+/**
+ * @namespace aarand
+ * @brief Aaron's random distribution functions.
+ */
 namespace aarand {
 
 /**
- * @tparam T Floating point type to return.
+ * @tparam Output_ Floating point type of the output.
  * This is also used for intermediate calculations, so it is usually safest to provide a type that is at least as precise as a `double`. 
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
  * @param eng Instance of an RNG class like `std::mt19937_64`.
  *
  * @return Draw from a standard uniform distribution.
+ * All values are guaranteed to lie in `[0, 1)`.
  */
-template<typename T = double, class Engine>
-T standard_uniform(Engine& eng) {
-    typedef typename Engine::result_type R;
+template<typename Output_ = double, class Engine_>
+Output_ standard_uniform(Engine_& eng) {
+    typedef typename Engine_::result_type R;
     static_assert(std::numeric_limits<R>::is_integer, "RNG engine must yield integer results");
 
     // Can't be bothered to figure out whether the range fits into 'R' for signed values.
     // So instead, we just require unsigned integers, where the range will always fit.
     static_assert(!std::numeric_limits<R>::is_signed, "RNG engine must yield unsigned integers"); 
 
-    // Make sure we get the right type to avoid inadvertent promotions.
-    constexpr T ONE_ = 1;
-
     // Stolen from Boost, see https://www.boost.org/doc/libs/1_67_0/boost/random/uniform_01.hpp
     // The +1 probably doesn't matter for 64-bit generators, but is helpful for engines with 
     // fewer output bits, to reduce the (small) probability of sampling 1's.
-    constexpr T factor = ONE_ / (static_cast<T>(Engine::max() - Engine::min()) + ONE_);
+    constexpr Output_ ONE = 1;
+    constexpr Output_ factor = ONE / (static_cast<Output_>(Engine_::max() - Engine_::min()) + ONE);
 
     // Note that it still might be possible to get a result = 1, depending on
     // the numerical precision used to compute the product; hence the loop.
-    T result;
+    Output_ result;
     do {
-        result = static_cast<T>(eng() - Engine::min()) * factor;
-    } while (result == ONE_);
+        result = static_cast<Output_>(eng() - Engine_::min()) * factor;
+    } while (result == ONE);
 
     return result;
 }
 
 /**
- * @tparam T Floating point type to return.
+ * @cond
+ */
+// Some of the functions below log-transform a uniform random variable.
+// However, standard_uniform() has a small chance of returning zero, resulting in an undesirable -Inf after log.
+// To avoid this, any time we sample zero, we roll again.
+// Note to self: don't try to do something like replacing zeros with 1 to get the log-transform to work,
+// as this introduces inflated occurrences of log(1); better to just reroll to get a true sampling from (0, 1).
+template<typename Output_, class Engine_>
+Output_ non_zero_uniform(Engine_& eng) {
+    Output_ val;
+    do {
+        val = standard_uniform<Output_>(eng);
+    } while (val == 0);
+    return val;
+}
+/**
+ * @endcond
+ */
+
+/**
+ * @tparam Output_ Floating point type of the output.
  * This is also used for intermediate calculations, so it is usually safest to provide a type that is at least as precise as a `double`. 
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
  * @param eng Instance of an RNG class like `std::mt19937_64`.
  *
  * @return A pair of independent draws from a standard normal distribution with mean 0 and variance 1.
  */
-template<typename T = double, class Engine>
-std::pair<T, T> standard_normal(Engine& eng) {
-    constexpr T PI_ = 3.14159265358979323846;
-    constexpr T TWO_ = 2;
+template<typename Output_  = double, class Engine_>
+std::pair<Output_, Output_> standard_normal(Engine_& eng) {
+    constexpr Output_ PI = 3.14159265358979323846;
+    constexpr Output_ TWO = 2;
 
     // Box-Muller gives us two random values at a time.
-    T constant = std::sqrt(-TWO_ * std::log(standard_uniform<T>(eng)));
-    T angle = TWO_ * PI_ * standard_uniform<T>(eng);
+    const Output_ constant = std::sqrt(-TWO * std::log(non_zero_uniform<Output_>(eng)));
+    const Output_ angle = TWO * PI * standard_uniform<Output_>(eng);
     return std::make_pair(constant * std::sin(angle), constant * std::cos(angle));
 }
 
 /**
- * @tparam T Floating point type to return.
+ * @tparam Output_ Floating point type to return.
  * This is also used for intermediate calculations, so it is usually safest to provide a type that is at least as precise as a `double`. 
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
  * @param eng Instance of an RNG class like `std::mt19937_64`.
  *
  * @return Draw from a standard exponential distribution.
+ * Values are guaranteed to be non-negative.
  */
-template<typename T = double, class Engine>
-T standard_exponential(Engine& eng) {
-    T val;
-    do {
-        val = standard_uniform<T>(eng);
-    } while (val == static_cast<T>(0));
-    return -std::log(val);
+template<typename Output_ = double, class Engine_>
+Output_ standard_exponential(Engine_& eng) {
+    return -std::log(non_zero_uniform<Output_>(eng));
 }
 
 /**
- * @tparam T Integer type.
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam Output_ Integer type of the output.
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
  * @param eng Instance of an RNG class like `std::mt19937_64`.
@@ -100,23 +122,23 @@ T standard_exponential(Engine& eng) {
  *
  * @return Draw from a discrete uniform distribution in `[0, bound)`.
  */
-template<typename T = int, class Engine>
-T discrete_uniform(Engine& eng, T bound) {
-    typedef typename Engine::result_type R;
-    static_assert(std::numeric_limits<R>::is_integer);
-    static_assert(!std::numeric_limits<R>::is_signed); // don't want to figure out how to store the range.
-
-    constexpr R range = Engine::max() - Engine::min();
-    if (bound > range) {
-        throw std::runtime_error("'bound' should be less than the RNG range");
-    }
-
-    static_assert(std::numeric_limits<T>::is_integer);
+template<typename Output_ = int, class Engine_>
+Output_ discrete_uniform(Engine_& eng, const Output_ bound) {
+    static_assert(std::numeric_limits<Output_>::is_integer);
     if (bound <= 0) {
         throw std::runtime_error("'bound' should be a positive integer");
     }
 
-    R draw = eng() - Engine::min();
+    typedef typename Engine_::result_type R;
+    static_assert(std::numeric_limits<R>::is_integer);
+    static_assert(!std::numeric_limits<R>::is_signed); // don't want to figure out how to store the range if it might not fit into R.
+
+    constexpr R range = Engine_::max() - Engine_::min();
+    if (static_cast<typename std::make_unsigned<Output_>::type>(bound) > range) { // force an unsigned comparison.
+        throw std::runtime_error("'bound' should be less than the RNG range");
+    }
+
+    R draw = eng() - Engine_::min();
 
     // Conservative shortcut to avoid an extra modulo operation in computing
     // 'limit' if 'draw' is below 'limit'. This is based on the observation
@@ -137,7 +159,7 @@ T discrete_uniform(Engine& eng, T bound) {
         // In addition, we don't have to deal with the crap about combining draws
         // to get enough entropy, which is 90% of the Boost implementation.
         while (draw > limit) {
-            draw = eng() - Engine::min();
+            draw = eng() - Engine_::min();
         }
     }
 
@@ -145,79 +167,114 @@ T discrete_uniform(Engine& eng, T bound) {
 }
 
 /**
- * @tparam In Random-access iterator or pointer.
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam InputIterator_ Random-access iterator or pointer.
+ * @tparam Length_ Integer type of the number of elements.
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
- * @param values Iterator or pointer to an array of values to shuffle.
+ * @param[in, out] values Iterator or pointer to an array of values to shuffle.
+ * On return, contents of `values` are randomly permuted in place using the Fisher-Yates algorithm.
  * @param n Number of values in the array pointed to by `values`.
  * @param eng Instance of an RNG class like `std::mt19937_64`.
- *
- * @return Contents of `values` are randomly permuted in place using the Fisher-Yates algorithm.
  */
-template<class In, class Engine>
-void shuffle(In values, size_t n, Engine& eng) {
-    if (n) {
-        using std::swap;  
-        for (size_t i = 0; i < n - 1; ++i) {
-            auto chosen = discrete_uniform(eng, n - i);
-            swap(*(values + i), *(values + i + chosen));
+template<class InputIterator_, typename Length_, class Engine_>
+void shuffle(const InputIterator_ values, const Length_ n, Engine_& eng) {
+    if (n <= 1) {
+        return;
+    }
+
+    const Length_ last = n - 1;
+    for (Length_ i = 0; i < last; ++i) {
+        const auto chosen = discrete_uniform(eng, n - i);
+        if (chosen) {
+            const auto current = values + i;
+            using std::swap;
+            swap(*current, *(current + chosen));
         }
     }
-    return;
 }
 
 /**
- * @tparam In Random-access iterator or pointer for the inputs.
- * @tparam Out Random-access iterator or pointer for the outputs.
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam InputIterator_ Forward iterator or pointer for the inputs.
+ * @tparam Length_ Integer type of the number of elements.
+ * @tparam OutputIterator_ Forward iterator or pointer for the outputs.
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
- * @param values Iterator or pointer to an array of values to sample from.
+ * @param[in] values Iterator or pointer to an array of values to sample from.
  * @param n Number of values in the array pointed to by `values`.
  * @param s Number of values to sample.
- * @param output Iterator or pointer to an array of length `s`, to store the sampled values. 
- * @param eng Instance of an RNG class like `std::mt19937_64`.
- *
- * @return `output` is filled with `s` sampled values from `values`.
- *
+ * @param[out] output Iterator or pointer to an array of length `s`, to store the sampled values. 
+ * On return, `output` is filled with `s` sampled values from `values`.
  * If `s > n`, `values` is copied into the first `n` elements of `output` and the remaining values of `output` are undefined.
+ * @param eng Instance of an RNG class like `std::mt19937_64`.
  */
-template<class In, class Out, class Engine>
-void sample(In values, size_t n, size_t s, Out output, Engine& eng) {
-    for (size_t i = 0; i < n && s; ++i, ++values) {
-        const double threshold = static_cast<double>(s)/(n - i);
-        if (threshold >= 1 || standard_uniform(eng) <= threshold) {
+template<class InputIterator_, typename Length_, class OutputIterator_, class Engine_>
+void sample(InputIterator_ values, const Length_ n, const Length_ s, OutputIterator_ output, Engine_& eng) {
+    if (!s) {
+        return;
+    }
+
+    auto remaining = s;
+    for (Length_ i = 0; i < n; ++i, ++values) {
+        const Length_ denom = n - i;
+        const double threshold = static_cast<double>(remaining) / denom;
+        if (threshold >= 1) {
+            // Once remaining >= denom, all remaining values must be selected.
+            // Both values will drop at the same rate so threshold will always be >= 1 in subsequent loops.
+            std::copy_n(values, denom, output);
+            return;
+        }
+
+        if (standard_uniform(eng) <= threshold) {
             *output = *values;
             ++output;
-            --s;
+            --remaining;
+            if (!remaining) {
+                return;
+            }
         }
     }
 }
 
 /**
- * @tparam Out Random-access iterator or pointer for the outputs.
- * @tparam Engine A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
+ * @tparam Length_ Integer type of the number of elements.
+ * @tparam OutputIterator_ Forward iterator or pointer for the outputs.
+ * @tparam Engine_ A random number generator class with `operator()`, `min()` (static) and `max()` (static) methods,
  * where the `result_type` is an unsigned integer value.
  *
  * @param bound Upper bound of the indices to sample from.
  * @param s Number of values to sample.
- * @param output Iterator or pointer to an array of length `s`, to store the sampled values. 
- * @param eng Instance of an RNG class like `std::mt19937_64`.
- *
- * @return `output` is filled with `s` sampled values from the sequence of integers in `{0, 1, ..., bound - 1}`.
- *
- * If `s > bound`, the first `n` elements of `output` will contain the sequence of integers from `0` to `bound - 1`.
+ * @param[out] output Iterator or pointer to an array of length `s`, to store the sampled values. 
+ * `output` is filled with `s` sampled values from the sequence of integers in `{0, 1, ..., bound - 1}`.
+ * If `s > bound`, the first `bound` elements of `output` will contain the sequence of integers from `0` to `bound - 1`.
  * The remaining values of `output` are undefined.
+ * @param eng Instance of an RNG class like `std::mt19937_64`.
  */
-template<class Out, class Engine>
-void sample(size_t bound, size_t s, Out output, Engine& eng) {
-    for (size_t i = 0; i < bound && s; ++i) {
-        const double threshold = static_cast<double>(s)/(bound - i);
-        if (threshold >= 1 || standard_uniform(eng) <= threshold) {
+template<typename Length_, class OutputIterator_, class Engine_>
+void sample(const Length_ bound, const Length_ s, OutputIterator_ output, Engine_& eng) {
+    if (!s) {
+        return;
+    }
+
+    auto remaining = s;
+    for (Length_ i = 0; i < bound; ++i) {
+        const Length_ denom = bound - i;
+        const double threshold = static_cast<double>(remaining) / denom;
+        if (threshold >= 1) {
+            // Once remaining >= denom, all remaining indices must be selected.
+            // Both values will drop at the same rate so threshold will always be >= 1 in subsequent loops.
+            std::iota(output, output + denom, i);
+            return;
+        }
+
+        if (standard_uniform(eng) <= threshold) {
             *output = i;
             ++output;
-            --s;
+            --remaining;
+            if (!remaining) {
+                return;
+            }
         }
     }
 }

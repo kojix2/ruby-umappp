@@ -3,271 +3,204 @@
  * https://github.com/kojix2/ruby-umappp
  */
 
+#include <algorithm>
+#include <exception>
+#include <memory>
+#include <utility>
+#include <vector>
+
+// Parse knncolle before Ruby defines the LONG_LONG macro.
+#include "umappp/umappp.hpp"
+#include "knncolle_annoy/Annoy.hpp"
+#include "knncolle_kmknn/Kmknn.hpp"
+
 #include <rice/rice.hpp>
 #include <rice/stl.hpp>
 #include <ruby/thread.h>
-#include <exception>
-#include <string>
 #include "numo.hpp"
-#include "Umap.hpp"
-
-typedef float Float;
-typedef typename umappp::Umap<Float> Umap;
 
 using namespace Rice;
+using Float = float;
+using SearchIndex = knncolle::Prebuilt<int, Float, Float>;
 
-// Data structure for running UMAP calculation without GVL.
+// Keep the enum exposed to Ruby, including the no-fallback spectral mode.
+enum class InitMethod { SPECTRAL, SPECTRAL_ONLY, RANDOM, NONE };
+
 struct UmapRunData
 {
-  Umap *umap_ptr;
-  knncolle::Base<int, Float> *knncolle_ptr;
+  const SearchIndex &index;
+  umappp::Options options;
   int ndim;
-  std::vector<Float> *embedding;
-  std::string exception_message;
-  bool exception_thrown = false;
+  std::vector<Float> &embedding;
+  std::exception_ptr error;
 };
 
-// Callback for UMAP calculation (executed without GVL).
 static void *umap_run_without_gvl(void *data)
 {
-  UmapRunData *run_data = static_cast<UmapRunData *>(data);
+  auto &run = *static_cast<UmapRunData *>(data);
   try
   {
-    auto status = run_data->umap_ptr->initialize(
-        run_data->knncolle_ptr,
-        run_data->ndim,
-        run_data->embedding->data());
-    int epoch_limit = 0;
-    status.run(epoch_limit);
-  }
-  catch (const std::exception &e)
-  {
-    run_data->exception_message = e.what();
-    run_data->exception_thrown = true;
+    auto status = umappp::initialize(
+        run.index, run.ndim, run.embedding.data(), std::move(run.options));
+    status.run(run.embedding.data());
   }
   catch (...)
   {
-    run_data->exception_message = "Unknown exception occurred in UMAP calculation.";
-    run_data->exception_thrown = true;
+    run.error = std::current_exception();
   }
   return nullptr;
 }
 
-// Returns default parameters from the Umappp C++ library.
-Hash umappp_default_parameters(Object self)
+static umappp::Options default_options()
 {
-  Hash d;
-  d[Symbol("local_connectivity")] = Umap::Defaults::local_connectivity;
-  d[Symbol("bandwidth")] = Umap::Defaults::bandwidth;
-  d[Symbol("mix_ratio")] = Umap::Defaults::mix_ratio;
-  d[Symbol("spread")] = Umap::Defaults::spread;
-  d[Symbol("min_dist")] = Umap::Defaults::min_dist;
-  d[Symbol("a")] = Umap::Defaults::a;
-  d[Symbol("b")] = Umap::Defaults::b;
-  d[Symbol("repulsion_strength")] = Umap::Defaults::repulsion_strength;
-  d[Symbol("initialize")] = Umap::Defaults::initialize;
-  d[Symbol("num_epochs")] = Umap::Defaults::num_epochs;
-  d[Symbol("learning_rate")] = Umap::Defaults::learning_rate;
-  d[Symbol("negative_sample_rate")] = Umap::Defaults::negative_sample_rate;
-  d[Symbol("num_neighbors")] = Umap::Defaults::num_neighbors;
-  d[Symbol("seed")] = Umap::Defaults::seed;
-  d[Symbol("num_threads")] = Umap::Defaults::num_threads;
-  d[Symbol("parallel_optimization")] = Umap::Defaults::parallel_optimization;
-
-  return d;
+  umappp::Options options;
+  // The Ruby API used 0.01 before Umappp 3 changed its default to 0.1.
+  options.min_dist = 0.01f;
+  return options;
 }
 
-// Main function to perform UMAP.
-Object umappp_run(
-    Object self,
-    Hash params,
-    numo::SFloat data,
-    int ndim,
-    int nn_method)
+Hash umappp_default_parameters()
+{
+  const auto options = default_options();
+  Hash defaults;
+  defaults[Symbol("local_connectivity")] = options.local_connectivity;
+  defaults[Symbol("bandwidth")] = options.bandwidth;
+  defaults[Symbol("mix_ratio")] = options.mix_ratio;
+  defaults[Symbol("spread")] = options.spread;
+  defaults[Symbol("min_dist")] = options.min_dist;
+  defaults[Symbol("a")] = options.a.value_or(0);
+  defaults[Symbol("b")] = options.b.value_or(0);
+  defaults[Symbol("repulsion_strength")] = options.repulsion_strength;
+  defaults[Symbol("initialize")] = InitMethod::SPECTRAL;
+  defaults[Symbol("num_epochs")] = options.num_epochs.value_or(-1);
+  defaults[Symbol("learning_rate")] = options.learning_rate;
+  defaults[Symbol("negative_sample_rate")] = options.negative_sample_rate;
+  defaults[Symbol("num_neighbors")] = options.num_neighbors;
+  defaults[Symbol("seed")] = options.optimize_seed;
+  defaults[Symbol("num_threads")] = options.num_threads;
+  defaults[Symbol("parallel_optimization")] = 0;
+  return defaults;
+}
+
+template<typename T>
+static T get_option(Hash &params, const char *name, T fallback)
+{
+  Symbol key(name);
+  return RTEST(params.call("has_key?", key)) ? params.get<T>(key) : fallback;
+}
+
+Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
 {
   if (ndim < 1)
   {
     throw std::runtime_error("ndim is less than 1");
   }
 
-  std::unique_ptr<Umap> umap_ptr(new Umap);
-
-  double local_connectivity = Umap::Defaults::local_connectivity;
-  if (RTEST(params.call("has_key?", Symbol("local_connectivity"))))
+  auto options = default_options();
+  options.local_connectivity = get_option(params, "local_connectivity", options.local_connectivity);
+  options.bandwidth = get_option(params, "bandwidth", options.bandwidth);
+  options.mix_ratio = get_option(params, "mix_ratio", options.mix_ratio);
+  options.spread = get_option(params, "spread", options.spread);
+  options.min_dist = get_option(params, "min_dist", options.min_dist);
+  options.repulsion_strength = get_option(params, "repulsion_strength", options.repulsion_strength);
+  options.learning_rate = get_option(params, "learning_rate", options.learning_rate);
+  options.negative_sample_rate = get_option(params, "negative_sample_rate", options.negative_sample_rate);
+  options.num_neighbors = get_option(params, "num_neighbors", options.num_neighbors);
+  options.num_threads = get_option(params, "num_threads", options.num_threads);
+  if (options.num_threads < 1)
   {
-    local_connectivity = params.get<double>(Symbol("local_connectivity"));
-    umap_ptr->set_local_connectivity(local_connectivity);
+    throw std::runtime_error("num_threads must be positive");
   }
 
-  double bandwidth = Umap::Defaults::bandwidth;
-  if (RTEST(params.call("has_key?", Symbol("bandwidth"))))
+  const auto seed = get_option<int>(params, "seed", options.optimize_seed);
+  options.optimize_seed = seed;
+  options.num_threads_spectral = options.num_threads;
+  options.num_threads_optimize = get_option(params, "parallel_optimization", false) ? options.num_threads : 1;
+
+  // Preserve the Ruby sentinels for automatic coefficients and epoch count.
+  const auto a = get_option(params, "a", 0.0);
+  const auto b = get_option(params, "b", 0.0);
+  if (!(a <= 0 || b <= 0))
   {
-    bandwidth = params.get<double>(Symbol("bandwidth"));
-    umap_ptr->set_bandwidth(bandwidth);
+    options.a = a;
+    options.b = b;
+  }
+  const auto num_epochs = get_option(params, "num_epochs", -1);
+  if (num_epochs >= 0)
+  {
+    options.num_epochs = num_epochs;
   }
 
-  double mix_ratio = Umap::Defaults::mix_ratio;
-  if (RTEST(params.call("has_key?", Symbol("mix_ratio"))))
+  const auto *input = data.read_ptr();
+  const auto nobs = sanisizer::cast<int>(data.shape(0));
+  const auto nd = data.shape(1);
+  if (nobs <= 0 || nd == 0)
   {
-    mix_ratio = params.get<double>(Symbol("mix_ratio"));
-    umap_ptr->set_mix_ratio(mix_ratio);
+    throw std::runtime_error("number of observations and dimensions must be positive");
   }
 
-  double spread = Umap::Defaults::spread;
-  if (RTEST(params.call("has_key?", Symbol("spread"))))
+  std::vector<Float> embedding(sanisizer::product<std::size_t>(nobs, ndim));
+  options.initialize_seed = embedding.size();
+  const auto initialize = get_option(params, "initialize", InitMethod::SPECTRAL);
+  switch (initialize)
   {
-    spread = params.get<double>(Symbol("spread"));
-    umap_ptr->set_spread(spread);
+    case InitMethod::SPECTRAL:
+    case InitMethod::SPECTRAL_ONLY:
+      options.initialize_random_on_spectral_fail = initialize == InitMethod::SPECTRAL;
+      // Spectral initialization requires ndim + 1 singular vectors.
+      if (ndim >= nobs)
+      {
+        options.initialize_method = options.initialize_random_on_spectral_fail
+            ? umappp::InitializeMethod::RANDOM : umappp::InitializeMethod::NONE;
+      }
+      break;
+    case InitMethod::RANDOM:
+      options.initialize_method = umappp::InitializeMethod::RANDOM;
+      break;
+    case InitMethod::NONE:
+      options.initialize_method = umappp::InitializeMethod::NONE;
+      break;
   }
 
-  double min_dist = Umap::Defaults::min_dist;
-  if (RTEST(params.call("has_key?", Symbol("min_dist"))))
-  {
-    min_dist = params.get<double>(Symbol("min_dist"));
-    umap_ptr->set_min_dist(min_dist);
-  }
-
-  double a = Umap::Defaults::a;
-  if (RTEST(params.call("has_key?", Symbol("a"))))
-  {
-    a = params.get<double>(Symbol("a"));
-    umap_ptr->set_a(a);
-  }
-
-  double b = Umap::Defaults::b;
-  if (RTEST(params.call("has_key?", Symbol("b"))))
-  {
-    b = params.get<double>(Symbol("b"));
-    umap_ptr->set_b(b);
-  }
-
-  double repulsion_strength = Umap::Defaults::repulsion_strength;
-  if (RTEST(params.call("has_key?", Symbol("repulsion_strength"))))
-  {
-    repulsion_strength = params.get<double>(Symbol("repulsion_strength"));
-    umap_ptr->set_repulsion_strength(repulsion_strength);
-  }
-
-  umappp::InitMethod initialize = Umap::Defaults::initialize;
-  if (RTEST(params.call("has_key?", Symbol("initialize"))))
-  {
-    initialize = params.get<umappp::InitMethod>(Symbol("initialize"));
-    umap_ptr->set_initialize(initialize);
-  }
-
-  int num_epochs = Umap::Defaults::num_epochs;
-  if (RTEST(params.call("has_key?", Symbol("num_epochs"))))
-  {
-    num_epochs = params.get<int>(Symbol("num_epochs"));
-    umap_ptr->set_num_epochs(num_epochs);
-  }
-
-  double learning_rate = Umap::Defaults::learning_rate;
-  if (RTEST(params.call("has_key?", Symbol("learning_rate"))))
-  {
-    learning_rate = params.get<double>(Symbol("learning_rate"));
-    umap_ptr->set_learning_rate(learning_rate);
-  }
-
-  double negative_sample_rate = Umap::Defaults::negative_sample_rate;
-  if (RTEST(params.call("has_key?", Symbol("negative_sample_rate"))))
-  {
-    negative_sample_rate = params.get<double>(Symbol("negative_sample_rate"));
-    umap_ptr->set_negative_sample_rate(negative_sample_rate);
-  }
-
-  int num_neighbors = Umap::Defaults::num_neighbors;
-  if (RTEST(params.call("has_key?", Symbol("num_neighbors"))))
-  {
-    num_neighbors = params.get<int>(Symbol("num_neighbors"));
-    umap_ptr->set_num_neighbors(num_neighbors);
-  }
-
-  int seed = Umap::Defaults::seed;
-  if (RTEST(params.call("has_key?", Symbol("seed"))))
-  {
-    seed = params.get<int>(Symbol("seed"));
-    umap_ptr->set_seed(seed);
-  }
-
-  int num_threads = Umap::Defaults::num_threads;
-  if (RTEST(params.call("has_key?", Symbol("num_threads"))))
-  {
-    num_threads = params.get<int>(Symbol("num_threads"));
-    umap_ptr->set_num_threads(num_threads);
-  }
-
-  bool parallel_optimization = Umap::Defaults::parallel_optimization;
-  if (RTEST(params.call("has_key?", Symbol("parallel_optimization"))))
-  {
-    parallel_optimization = params.get<bool>(Symbol("parallel_optimization"));
-    umap_ptr->set_parallel_optimization(parallel_optimization);
-  }
-
-  const float *y = data.read_ptr();
-  size_t *shape = data.shape();
-
-  int nd = shape[1];
-  int nobs = shape[0];
-  if (nobs <= 0)
-  {
-    throw std::runtime_error("number of observations must be positive");
-  }
-  if (nd <= 0)
-  {
-    throw std::runtime_error("number of dimensions must be positive");
-  }
-
-  std::unique_ptr<knncolle::Base<int, Float>> knncolle_ptr;
+  // Both builders copy the input while the GVL protects the Numo array.
+  const knncolle::SimpleMatrix<int, Float> matrix(nd, nobs, input);
+  std::unique_ptr<SearchIndex> index;
   if (nn_method == 0)
   {
-    knncolle_ptr.reset(new knncolle::AnnoyEuclidean<int, Float>(nd, nobs, y));
+    index = knncolle_annoy::AnnoyBuilder<int, Float, Float, Annoy::Euclidean>().build_unique(matrix);
   }
   else if (nn_method == 1)
   {
-    knncolle_ptr.reset(new knncolle::KmknnEuclidean<int, Float>(nd, nobs, y));
+    // The public :vptree option has historically selected KMKNN.
+    auto distance = std::make_shared<knncolle::EuclideanDistance<Float, Float>>();
+    index = knncolle_kmknn::KmknnBuilder<int, Float, Float>(distance, distance).build_unique(matrix);
   }
   else
   {
     throw std::runtime_error("unknown nearest neighbor method");
   }
 
-  std::vector<Float> embedding(ndim * nobs);
-
-  // Run UMAP calculation without GVL.
-  UmapRunData run_data = {
-      umap_ptr.get(),
-      knncolle_ptr.get(),
-      ndim,
-      &embedding};
-
-  rb_thread_call_without_gvl(
-      umap_run_without_gvl,
-      &run_data,
-      NULL,
-      NULL);
-
-  if (run_data.exception_thrown)
+  UmapRunData run_data{*index, std::move(options), ndim, embedding, {}};
+  rb_thread_call_without_gvl(umap_run_without_gvl, &run_data, nullptr, nullptr);
+  if (run_data.error)
   {
-    throw std::runtime_error(run_data.exception_message);
+    std::rethrow_exception(run_data.error);
   }
 
-  auto na = numo::SFloat({(unsigned int)nobs, (unsigned int)ndim});
-  std::copy(embedding.begin(), embedding.end(), na.write_ptr());
-
-  return na;
+  auto result = numo::SFloat({static_cast<std::size_t>(nobs), static_cast<std::size_t>(ndim)});
+  std::copy(embedding.begin(), embedding.end(), result.write_ptr());
+  return result;
 }
 
 extern "C" void Init_umappp()
 {
-  Module rb_mUmappp =
-      define_module("Umappp")
-          .define_singleton_method("umappp_run", &umappp_run)
-          .define_singleton_method("umappp_default_parameters", &umappp_default_parameters);
-  Enum<umappp::InitMethod> init_method =
-      define_enum<umappp::InitMethod>("InitMethod")
-          .define_value("SPECTRAL", umappp::InitMethod::SPECTRAL)
-          .define_value("SPECTRAL_ONLY", umappp::InitMethod::SPECTRAL_ONLY)
-          .define_value("RANDOM", umappp::InitMethod::RANDOM)
-          .define_value("NONE", umappp::InitMethod::NONE);
+  define_module("Umappp")
+      .define_singleton_function("umappp_run", &umappp_run)
+      .define_singleton_function("umappp_default_parameters", &umappp_default_parameters);
+
+  define_enum<InitMethod>("InitMethod")
+      .define_value("SPECTRAL", InitMethod::SPECTRAL)
+      .define_value("SPECTRAL_ONLY", InitMethod::SPECTRAL_ONLY)
+      .define_value("RANDOM", InitMethod::RANDOM)
+      .define_value("NONE", InitMethod::NONE);
 }

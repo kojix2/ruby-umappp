@@ -5,8 +5,11 @@
 #include <cstdint>
 #include <random>
 
-#include "Base.hpp"
-#include "random.hpp"
+#include "sanisizer/sanisizer.hpp"
+#include "aarand/aarand.hpp"
+
+#include "Initialize.hpp"
+#include "copy_into_array.hpp"
 
 /**
  * @file InitializeRandom.hpp
@@ -17,73 +20,72 @@
 namespace kmeans {
 
 /**
- * @cond
+ * Type of the pseudo-random number generator for `InitializeRandom`.
  */
-template<class V, typename DATA_t>
-void copy_into_array(const V& chosen, int ndim, const DATA_t* in, DATA_t* out) {
-    for (auto c : chosen) {
-        auto ptr = in + c * ndim;
-        std::copy(ptr, ptr + ndim, out);
-        out += ndim;
-    }
-    return;
-}
-/**
- * @endcond
- */
+typedef std::mt19937_64 InitializeRandomRng;
 
 /**
- * @brief Initialize starting points by sampling random observations without replacement.
+ * @brief Options for `InitializeRandom`.
+ */
+struct InitializeRandomOptions {
+    /**
+     * Random seed to use to construct the PRNG prior to sampling.
+     */
+    typename InitializeRandomRng::result_type seed = sanisizer::cap<InitializeRandomRng::result_type>(6523);
+};
+
+/**
+ * @brief Initialize by sampling random observations without replacement.
  *
- * @tparam DATA_t Floating-point type for the data and centroids.
- * @tparam CLUSTER_t Integer type for the cluster index.
- * @tparam INDEX_t Integer type for the observation index.
+ * @tparam Index_ Integer type of the observation indices. 
+ * This should be the same as the index type of `Matrix_`.
+ * @tparam Data_ Numeric type of the input dataset.
+ * This should be the same as the data type of `Matrix_`.
+ * @tparam Cluster_ Integer type of the cluster assignments.
+ * @tparam Float_ Floating-point type of the centroids.
+ * @tparam Matrix_ Class satisfying the `Matrix` interface.
  */
-template<typename DATA_t = double, typename CLUSTER_t = int, typename INDEX_t = int>
-class InitializeRandom : public Initialize<DATA_t, CLUSTER_t, INDEX_t> { 
+template<typename Index_, typename Data_, typename Cluster_, typename Float_, class Matrix_ = Matrix<Index_, Data_> >
+class InitializeRandom final : public Initialize<Index_, Data_, Cluster_, Float_, Matrix_> { 
+private:
+    InitializeRandomOptions my_options;
+
 public:
     /**
-     * @brief Default parameter settings.
+     * @param options Options for random initialization.
      */
-    struct Defaults {
-        /**
-         * See `set_seed()` for more details.
-         */
-        static constexpr uint64_t seed = 6523u;
-    };
+    InitializeRandom(InitializeRandomOptions options) : my_options(std::move(options)) {}
 
     /**
-     * @param Random seed to use to construct the PRNG prior to sampling.
-     *
-     * @return A reference to this `InitializeRandom` object.
+     * Default constructor.
      */
-    InitializeRandom& set_seed(uint64_t s = Defaults::seed) {
-        seed = s;
-        return *this;
-    }
-private:
-    uint64_t seed = Defaults::seed;
+    InitializeRandom() = default;
+
 public:
-    /*
-     * @param ndim Number of dimensions.
-     * @param nobs Number of observations.
-     * @param data Pointer to an array where the dimensions are rows and the observations are columns.
-     * Data should be stored in column-major format.
-     * @param ncenters Number of centers to pick.
-     * @param[out] centers Pointer to a `ndim`-by-`ncenters` array where columns are cluster centers and rows are dimensions. 
-     * On output, this will contain the final centroid locations for each cluster.
-     * Data should be stored in column-major order.
-     * @param clusters Ignored in this method.
-     *
-     * @return `centers` is filled with the new cluster centers.
-     * The number of filled centers is returned, see `Initializer::run()`.
+    /**
+     * @return Options for random initialization.
+     * This can be modified prior to calling `run()`.
      */
-    CLUSTER_t run(int ndim, INDEX_t nobs, const DATA_t* data, CLUSTER_t ncenters, DATA_t* centers, CLUSTER_t* clusters) {
-        std::mt19937_64 eng(seed);
-        auto chosen = sample_without_replacement(nobs, ncenters, eng);
-        copy_into_array(chosen, ndim, data, centers);
-        return chosen.size();
+    InitializeRandomOptions& get_options() {
+        return my_options;
     }
+
+public:
+    /**
+     * @cond
+     */
+    Cluster_ run(const Matrix_& data, const Cluster_ ncenters, Float_* const centers) const {
+        InitializeRandomRng eng(my_options.seed);
+        const auto nobs = data.num_observations();
+        const I<decltype(nobs)> nchosen = sanisizer::min(nobs, ncenters);
+        auto chosen = sanisizer::create<std::vector<Index_> >(nchosen);
+        aarand::sample(nobs, nchosen, chosen.begin(), eng);
+        internal::copy_into_array(data, chosen, centers);
+        return nchosen;
+    }
+    /**
+     * @endcond
+     */
 };
 
 }

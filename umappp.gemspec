@@ -20,5 +20,5 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = ">= 3.0"
 
   spec.add_dependency "numo-narray-alt"
-  spec.add_dependency "rice"
+  spec.add_dependency "rice", ">= 4.8"
 end

@@ -1,57 +1,46 @@
 #ifndef UMAPPP_SPECTRAL_INIT_HPP
 #define UMAPPP_SPECTRAL_INIT_HPP
 
-#ifndef IRLBA_CUSTOM_PARALLEL
-#ifdef UMAPPP_CUSTOM_PARALLEL
-namespace umappp {
-
-template<class Function>
-void irlba_parallelize_(int nthreads, Function fun) {
-    UMAPPP_CUSTOM_PARALLEL(nthreads, [&](size_t f, size_t l) -> void {
-        // This loop should be trivial if f + 1== l when nthreads == njobs.
-        // Nonetheless, we still have a loop just in case the arbitrary
-        // scheduling does wacky things. 
-        for (size_t i = f; i < l; ++i) {
-            fun(f);
-        }
-    }, nthreads);
-}
-
-}
-#define IRLBA_CUSTOM_PARALLEL umappp::irlba_parallelize_
-#endif
-#endif
-
-#include "irlba/irlba.hpp"
-#include "irlba/parallel.hpp"
-
 #include <vector>
-#include <random>
 #include <algorithm>
+#include <cstddef>
+
+#include "aarand/aarand.hpp"
+#include "irlba/irlba.hpp"
+#include "Eigen/Dense"
+#include "sanisizer/sanisizer.hpp"
 
 #include "NeighborList.hpp"
-#include "aarand/aarand.hpp"
+#include "Options.hpp"
+#include "utils.hpp"
 
 namespace umappp {
 
 /* Peeled from the function of the same name in the uwot package,
  * see https://github.com/jlmelville/uwot/blob/master/R/init.R for details.
+ *
+ * It is assumed that 'edges' has already been symmetrized.
  */
-template<typename Float>
-bool normalized_laplacian(const NeighborList<Float>& edges, int ndim, Float* Y, int nthreads) {
-    size_t nobs = edges.size();
-    std::vector<double> sums(nobs);
-    std::vector<size_t> pointers;
-    pointers.reserve(nobs + 1);
-    pointers.push_back(0);
-    size_t reservable = 0;
+template<typename Index_, typename Float_>
+bool normalized_laplacian(
+    const NeighborList<Index_, Float_>& edges,
+    const std::size_t num_dim,
+    Float_* const Y,
+    const irlba::Options<Eigen::VectorXd>& irlba_opt,
+    const int nthreads,
+    double scale
+) {
+    const Index_ nobs = edges.size();
+    auto sums = sanisizer::create<std::vector<double> >(nobs); // we deliberately use double-precision to avoid difficult problems from overflow/underflow inside IRLBA.
+    std::vector<std::size_t> pointers(sanisizer::sum<typename std::vector<std::size_t>::size_type>(nobs, 1));
+    std::size_t reservable = 0;
 
-    for (size_t c = 0; c < nobs; ++c) {
+    for (Index_ c = 0; c < nobs; ++c) {
         const auto& current = edges[c];
 
-        // +1 for self, assuming that no entry of 'current' is equal to 'c'.
-        reservable += current.size() + 1; 
-        pointers.push_back(reservable);
+        reservable = sanisizer::sum<std::size_t>(reservable, current.size()); 
+        reservable = sanisizer::sum<std::size_t>(reservable, 1); // +1 for self, assuming that no entry of 'current' is equal to 'c'.
+        pointers[c + 1] = reservable;
 
         double& sum = sums[c];
         for (const auto& f : current) {
@@ -65,25 +54,26 @@ bool normalized_laplacian(const NeighborList<Float>& edges, int ndim, Float* Y, 
     // to the laplacian to make it possible to get the smallest eigenvectors. 
     std::vector<double> values;
     values.reserve(reservable);
-    std::vector<int> indices;
+    std::vector<Index_> indices;
     indices.reserve(reservable);
 
-    for (size_t c = 0; c < nobs; ++c) {
+    for (Index_ c = 0; c < nobs; ++c) {
         const auto& current = edges[c]; 
-        auto cIt = current.begin(), last = current.end();
+        auto cIt = current.begin();
+        const auto cLast = current.end();
 
-        for (; cIt != last && cIt->first < c; ++cIt) {
+        for (; cIt != cLast && cIt->first < c; ++cIt) {
             indices.push_back(cIt->first);
-            values.push_back(- cIt->second / sums[cIt->first] / sums[c] /* TRANSFORM */ * (-1) );
+            values.push_back(- static_cast<double>(cIt->second) / sums[cIt->first] / sums[c] /* TRANSFORM */ * (-1) );
         }
 
         // Adding unity at the diagonal.
         indices.push_back(c); 
         values.push_back(1 /* TRANSFORM */ * (-1) + 2);
 
-        for (; cIt != current.end(); ++cIt) {
+        for (; cIt != cLast; ++cIt) {
             indices.push_back(cIt->first);
-            values.push_back(- cIt->second / sums[cIt->first] / sums[c] /* TRANSFORM */ * (-1) );
+            values.push_back(- static_cast<double>(cIt->second) / sums[cIt->first] / sums[c] /* TRANSFORM */ * (-1) );
         }
     }
 
@@ -112,46 +102,63 @@ bool normalized_laplacian(const NeighborList<Float>& edges, int ndim, Float* Y, 
      * see LTLA/umappp#4 for the discussion.
      */
 
-    irlba::ParallelSparseMatrix<> mat(nobs, nobs, std::move(values), std::move(indices), std::move(pointers), nthreads);
+    const irlba::ParallelSparseMatrix<
+        Eigen::VectorXd,
+        Eigen::MatrixXd,
+        I<decltype(values)>,
+        I<decltype(indices)>,
+        I<decltype(pointers)>
+    > mat(
+        nobs,
+        nobs,
+        std::move(values),
+        std::move(indices),
+        std::move(pointers),
+        /* column_major = */ true,
+        nthreads
+    );
     irlba::EigenThreadScope tscope(nthreads);
 
-    irlba::Irlba runner;
-    auto actual = runner.set_number(ndim + 1).run(mat);
-    auto ev = actual.U.rightCols(ndim); 
+    const auto actual = irlba::compute(mat, num_dim + 1, irlba_opt);
+    if (!actual.metrics.converged) {
+        return false;
+    }
+    const auto ev = actual.U.rightCols(num_dim); 
 
     // Getting the maximum value; this is assumed to be non-zero,
     // otherwise this entire thing is futile.
     const double max_val = std::max(std::abs(ev.minCoeff()), std::abs(ev.maxCoeff()));
-    const double expansion = (max_val > 0 ? 10 / max_val : 1);
+    const double expansion = (max_val > 0 ? scale / max_val : 1);
 
-    for (size_t c = 0; c < nobs; ++c) {
-        size_t offset = c * ndim;
-        for (int d = 0; d < ndim; ++d) {
-            Y[offset + d] = ev(c, d) * expansion; // TODO: put back the jitter step.
+    for (Index_ c = 0; c < nobs; ++c) {
+        for (std::size_t d = 0; d < num_dim; ++d) {
+            Y[sanisizer::nd_offset<std::size_t>(d, num_dim, c)] = ev.coeff(c, d) * expansion;
         }
     }
+
     return true;
 }
 
-template<typename Float>
-bool has_multiple_components(const NeighborList<Float>& edges) {
+template<typename Index_, typename Float_>
+bool has_multiple_components(const NeighborList<Index_, Float_>& edges) {
     if (!edges.size()) {
         return false;
     }
 
-    size_t in_component = 1;
-    std::vector<int> remaining(1, 0);
-    std::vector<int> mapping(edges.size(), -1);
-    mapping[0] = 0;
+    // We assume that 'edges' is symmetric so we can use a simple recursive algorithm.
+    I<decltype(edges.size())> in_component = 1;
+    std::vector<Index_> remaining(1, 0);
+    std::vector<unsigned char> traversed(edges.size(), 0);
+    traversed[0] = 1;
 
     do {
         int curfriend = remaining.back();
         remaining.pop_back();
 
         for (const auto& ff : edges[curfriend]) {
-            if (mapping[ff.first] == -1) {
+            if (traversed[ff.first] == 0) {
                 remaining.push_back(ff.first);
-                mapping[ff.first] = 0;
+                traversed[ff.first] = 1;
                 ++in_component;
             }
         }
@@ -160,21 +167,59 @@ bool has_multiple_components(const NeighborList<Float>& edges) {
     return in_component != edges.size();
 }
 
-template<typename Float>
-bool spectral_init(const NeighborList<Float>& edges, int ndim, Float* vals, int nthreads) {
-    if (!has_multiple_components(edges)) {
-        if (normalized_laplacian(edges, ndim, vals, nthreads)) {
-            return true;
+template<typename Index_, typename Float_>
+bool spectral_init(
+    const NeighborList<Index_, Float_>& edges,
+    const std::size_t num_dim,
+    Float_* const vals,
+    const irlba::Options<Eigen::VectorXd>& irlba_opt,
+    const int nthreads,
+    const double scale,
+    const bool jitter,
+    const double jitter_sd,
+    const RngEngine::result_type seed
+) {
+    if (has_multiple_components(edges)) {
+        return false;
+    }
+
+    if (!normalized_laplacian(edges, num_dim, vals, irlba_opt, nthreads, scale)) {
+        return false;
+    }
+
+    if (jitter) {
+        RngEngine rng(seed);
+        const auto ntotal = sanisizer::product_unsafe<std::size_t>(num_dim, edges.size());
+        const auto half_ntotal = ntotal / 2;
+        for (std::size_t i = 0; i < half_ntotal; ++i) {
+            const auto sampled = aarand::standard_normal(rng);
+            vals[2 * i] += sampled.first * jitter_sd;
+            vals[2 * i + 1] += sampled.second * jitter_sd;
+        }
+
+        if (ntotal % 2 == 1) {
+            const auto sampled = aarand::standard_normal(rng);
+            vals[ntotal - 1] += sampled.first * jitter_sd;
         }
     }
-    return false;
+
+    return true;
 }
 
-template<typename Float>
-void random_init(size_t nobs, int ndim, Float * vals) {
-    std::mt19937_64 rng(nobs * ndim); // for a bit of deterministic variety.
-    for (size_t i = 0; i < nobs * ndim; ++i) {
-        vals[i] = aarand::standard_uniform<Float>(rng) * static_cast<Float>(20) - static_cast<Float>(10); // values from (-10, 10).
+template<typename Index_, typename Float_>
+void random_init(
+    const Index_ num_obs,
+    const std::size_t num_dim,
+    Float_ * const vals,
+    const RngEngine::result_type seed,
+    const double scale)
+{
+    RngEngine rng(seed);
+    const Float_ mult = scale * 2;
+    const Float_ shift = scale;
+    const auto ntotal = sanisizer::product_unsafe<std::size_t>(num_dim, num_obs);
+    for (std::size_t i = 0; i < ntotal; ++i) {
+        vals[i] = aarand::standard_uniform<Float_>(rng) * mult - shift; ; // values from (-scale, scale).
     }
     return;
 }
