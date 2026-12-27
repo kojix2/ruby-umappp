@@ -6,7 +6,7 @@
 <title>
   Module: Umappp
   
-    &mdash; Documentation by YARD 0.9.44
+    &mdash; Documentation by YARD 0.9.49
   
 </title>
 
@@ -106,10 +106,15 @@
 
     <dl class="constants">
       
+        <dt id="InitMethod-constant" class="">InitMethod =
+          
+        </dt>
+        <dd><pre class="code"><span class='op'>::</span><span class='const'>InitMethod</span></pre></dd>
+      
         <dt id="VERSION-constant" class="">VERSION =
           
         </dt>
-        <dd><pre class="code"><span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>0.3.1</span><span class='tstring_end'>&quot;</span></span></pre></dd>
+        <dd><pre class="code"><span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>0.4.0</span><span class='tstring_end'>&quot;</span></span></pre></dd>
       
     </dl>
   
@@ -206,17 +211,15 @@
       <pre class="lines">
 
 
-14
-15
 16
-17</pre>
+17
+18</pre>
     </td>
     <td>
-      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 14</span>
+      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 16</span>
 
 <span class='kw'>def</span> <span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_default_parameters'>default_parameters</span>
-  <span class='comment'># {method: :annoy, ndim: 2}.merge
-</span>  <span class='id identifier rubyid_umappp_default_parameters'>umappp_default_parameters</span>
+  <span class='id identifier rubyid_umappp_default_parameters'>umappp_default_parameters</span>
 <span class='kw'>end</span></pre>
     </td>
   </tr>
@@ -264,6 +267,9 @@ reduction technique.</p>
       
         <em class="default">(defaults to: <tt>:annoy</tt>)</em>
       
+      
+        &mdash;
+        <div class='inline'><p>:annoy or :kmknn. :vptree is an alias for :kmknn.</p></div>
       
     </li>
   
@@ -351,7 +357,7 @@ reduction technique.</p>
         <span class='name'>a</span>
       
       
-        <span class='type'>(<tt>Numeric</tt>)</span>
+        <span class='type'>(<tt>Numeric</tt>, <tt>nil</tt>)</span>
       
       
       
@@ -362,7 +368,7 @@ reduction technique.</p>
         <span class='name'>b</span>
       
       
-        <span class='type'>(<tt>Numeric</tt>)</span>
+        <span class='type'>(<tt>Numeric</tt>, <tt>nil</tt>)</span>
       
       
       
@@ -384,9 +390,23 @@ reduction technique.</p>
         <span class='name'>initialize</span>
       
       
-        <span class='type'>(<tt>Symbol</tt>, <tt>Umappp::InitMethod</tt>)</span>
+        <span class='type'>(<tt>Symbol</tt>, <tt>String</tt>, <tt><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">Umappp::InitMethod</a></span></tt>)</span>
       
       
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>initialize_seed</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Seed for random initialization.</p></div>
       
     </li>
   
@@ -395,7 +415,7 @@ reduction technique.</p>
         <span class='name'>num_epochs</span>
       
       
-        <span class='type'>(<tt>Integer</tt>)</span>
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
       
       
       
@@ -443,6 +463,9 @@ reduction technique.</p>
       
       
       
+        &mdash;
+        <div class='inline'><p>Seed for layout optimization.</p></div>
+      
     </li>
   
     <li>
@@ -453,6 +476,34 @@ reduction technique.</p>
         <span class='type'>(<tt>Integer</tt>)</span>
       
       
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>num_threads_spectral</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Thread count for spectral initialization, defaulting to 1.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>num_threads_optimize</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Thread count for layout optimization.</p></div>
       
     </li>
   
@@ -505,10 +556,6 @@ reduction technique.</p>
       <pre class="lines">
 
 
-43
-44
-45
-46
 47
 48
 49
@@ -546,18 +593,28 @@ reduction technique.</p>
 81
 82
 83
-84</pre>
+84
+85
+86
+87
+88
+89
+90
+91</pre>
     </td>
     <td>
-      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 43</span>
+      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 47</span>
 
 <span class='kw'>def</span> <span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_run'>run</span><span class='lparen'>(</span><span class='id identifier rubyid_embedding'>embedding</span><span class='comma'>,</span> <span class='label'>method:</span> <span class='symbol'>:annoy</span><span class='comma'>,</span> <span class='label'>ndim:</span> <span class='int'>2</span><span class='comma'>,</span> <span class='op'>**</span><span class='id identifier rubyid_params'>params</span><span class='rparen'>)</span>
   <span class='kw'>unless</span> <span class='lparen'>(</span><span class='id identifier rubyid_u'>u</span> <span class='op'>=</span> <span class='lparen'>(</span><span class='id identifier rubyid_params'>params</span><span class='period'>.</span><span class='id identifier rubyid_keys'>keys</span> <span class='op'>-</span> <span class='id identifier rubyid_default_parameters'>default_parameters</span><span class='period'>.</span><span class='id identifier rubyid_keys'>keys</span><span class='rparen'>)</span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_empty?'>empty?</span>
     <span class='id identifier rubyid_raise'>raise</span> <span class='const'>ArgumentError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>Unknown option(s): </span><span class='embexpr_beg'>#{</span><span class='id identifier rubyid_u'>u</span><span class='period'>.</span><span class='id identifier rubyid_inspect'>inspect</span><span class='embexpr_end'>}</span><span class='tstring_end'>&quot;</span></span>
   <span class='kw'>end</span>
 
-  <span class='id identifier rubyid_nnmethod'>nnmethod</span> <span class='op'>=</span> <span class='qsymbols_beg'>%i[</span><span class='tstring_content'>annoy</span><span class='words_sep'> </span><span class='tstring_content'>vptree</span><span class='tstring_end'>]</span></span><span class='period'>.</span><span class='id identifier rubyid_index'>index</span><span class='lparen'>(</span><span class='id identifier rubyid_method'>method</span><span class='period'>.</span><span class='id identifier rubyid_to_sym'>to_sym</span><span class='rparen'>)</span>
-  <span class='id identifier rubyid_raise'>raise</span> <span class='const'>ArgumentError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>method must be :annoy or :vptree</span><span class='tstring_end'>&quot;</span></span> <span class='kw'>if</span> <span class='id identifier rubyid_nnmethod'>nnmethod</span><span class='period'>.</span><span class='id identifier rubyid_nil?'>nil?</span>
+  <span class='id identifier rubyid_nnmethod'>nnmethod</span> <span class='op'>=</span> <span class='kw'>case</span> <span class='id identifier rubyid_method'>method</span><span class='period'>.</span><span class='id identifier rubyid_to_sym'>to_sym</span>
+             <span class='kw'>when</span> <span class='symbol'>:annoy</span> <span class='kw'>then</span> <span class='int'>0</span>
+             <span class='kw'>when</span> <span class='symbol'>:kmknn</span><span class='comma'>,</span> <span class='symbol'>:vptree</span> <span class='kw'>then</span> <span class='int'>1</span>
+             <span class='kw'>else</span> <span class='id identifier rubyid_raise'>raise</span> <span class='const'>ArgumentError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>method must be :annoy, :kmknn, or :vptree</span><span class='tstring_end'>&quot;</span></span>
+             <span class='kw'>end</span>
 
   <span class='comment'># Allow initialize: to be specified as a Symbol or String and
 </span>  <span class='comment'># convert it to the corresponding Umappp::InitMethod enum.
@@ -567,10 +624,10 @@ reduction technique.</p>
     <span class='kw'>if</span> <span class='id identifier rubyid_init_val'>init_val</span><span class='period'>.</span><span class='id identifier rubyid_is_a?'>is_a?</span><span class='lparen'>(</span><span class='const'>Symbol</span><span class='rparen'>)</span> <span class='op'>||</span> <span class='id identifier rubyid_init_val'>init_val</span><span class='period'>.</span><span class='id identifier rubyid_is_a?'>is_a?</span><span class='lparen'>(</span><span class='const'>String</span><span class='rparen'>)</span>
       <span class='id identifier rubyid_init_sym'>init_sym</span> <span class='op'>=</span> <span class='id identifier rubyid_init_val'>init_val</span><span class='period'>.</span><span class='id identifier rubyid_to_sym'>to_sym</span>
       <span class='id identifier rubyid_mapping'>mapping</span> <span class='op'>=</span> <span class='lbrace'>{</span>
-        <span class='label'>spectral:</span> <span class='const'>InitMethod</span><span class='op'>::</span><span class='const'>SPECTRAL</span><span class='comma'>,</span>
-        <span class='label'>spectral_only:</span> <span class='const'>InitMethod</span><span class='op'>::</span><span class='const'>SPECTRAL_ONLY</span><span class='comma'>,</span>
-        <span class='label'>random:</span> <span class='const'>InitMethod</span><span class='op'>::</span><span class='const'>RANDOM</span><span class='comma'>,</span>
-        <span class='label'>none:</span> <span class='const'>InitMethod</span><span class='op'>::</span><span class='const'>NONE</span>
+        <span class='label'>spectral:</span> <span class='const'><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">InitMethod</a></span></span><span class='op'>::</span><span class='const'>SPECTRAL</span><span class='comma'>,</span>
+        <span class='label'>spectral_only:</span> <span class='const'><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">InitMethod</a></span></span><span class='op'>::</span><span class='const'>SPECTRAL_ONLY</span><span class='comma'>,</span>
+        <span class='label'>random:</span> <span class='const'><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">InitMethod</a></span></span><span class='op'>::</span><span class='const'>RANDOM</span><span class='comma'>,</span>
+        <span class='label'>none:</span> <span class='const'><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">InitMethod</a></span></span><span class='op'>::</span><span class='const'>NONE</span>
       <span class='rbrace'>}</span>
 
       <span class='id identifier rubyid_mapped'>mapped</span> <span class='op'>=</span> <span class='id identifier rubyid_mapping'>mapping</span><span class='lbracket'>[</span><span class='id identifier rubyid_init_sym'>init_sym</span><span class='rbracket'>]</span>
@@ -603,9 +660,9 @@ reduction technique.</p>
 </div>
 
       <div id="footer">
-  Generated on Fri Jun 19 00:29:08 2026 by
+  Generated on Sun Dec 27 14:37:50 2026 by
   <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
-  0.9.44 (ruby-4.0.5).
+  0.9.49 (ruby-4.1.0).
 </div>
 
     </div>
