@@ -107,7 +107,16 @@
     <dl class="constants">
       
         <dt id="InitMethod-constant" class="">InitMethod =
-          
+          <div class="docstring">
+  <div class="discussion">
+    <p>The initialization enum also available as <code>::InitMethod</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+
+</div>
         </dt>
         <dd><pre class="code"><span class='op'>::</span><span class='const'>InitMethod</span></pre></dd>
       
@@ -136,7 +145,7 @@
         <li class="public ">
   <span class="summary_signature">
     
-      <a href="#default_parameters-class_method" title="default_parameters (class method)">.<strong>default_parameters</strong>  &#x21d2; Object </a>
+      <a href="#default_parameters-class_method" title="default_parameters (class method)">.<strong>default_parameters</strong>  &#x21d2; Hash </a>
     
 
     
@@ -150,7 +159,7 @@
   
 
   
-    <span class="summary_desc"><div class='inline'><p>View the default parameters defined within the Umappp C++ library structure.</p></div></span>
+    <span class="summary_desc"><div class='inline'><p>Returns the default keyword options passed through to the C++ library.</p></div></span>
   
 </li>
 
@@ -190,7 +199,7 @@
       <div class="method_details first">
   <h3 class="signature first" id="default_parameters-class_method">
   
-    .<strong>default_parameters</strong>  &#x21d2; <tt>Object</tt> 
+    .<strong>default_parameters</strong>  &#x21d2; <tt>Hash</tt> 
   
 
   
@@ -198,12 +207,29 @@
   
 </h3><div class="docstring">
   <div class="discussion">
-    <p>View the default parameters defined within the Umappp C++ library structure.</p>
+    <p>Returns the default keyword options passed through to the C++ library.
+See <span class='object_link'><a href="#run-class_method" title="Umappp.run (method)">run</a></span> for the Ruby defaults for <code>method</code> and <code>ndim</code>.</p>
 
   </div>
 </div>
 <div class="tags">
   
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Hash</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>the native option defaults</p></div>
+      
+    </li>
+  
+</ul>
 
 </div><table class="source_code">
   <tr>
@@ -211,12 +237,12 @@
       <pre class="lines">
 
 
-16
-17
-18</pre>
+19
+20
+21</pre>
     </td>
     <td>
-      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 16</span>
+      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 19</span>
 
 <span class='kw'>def</span> <span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_default_parameters'>default_parameters</span>
   <span class='id identifier rubyid_umappp_default_parameters'>umappp_default_parameters</span>
@@ -251,9 +277,12 @@ reduction technique.</p>
         <span class='name'>embedding</span>
       
       
-        <span class='type'>(<tt>Array</tt>, <tt>Numo::SFloat</tt>)</span>
+        <span class='type'>(<tt>Array</tt>, <tt>Numo::NArray</tt>)</span>
       
       
+      
+        &mdash;
+        <div class='inline'><p>Two-dimensional input with one observation per row.</p></div>
       
     </li>
   
@@ -284,241 +313,239 @@ reduction technique.</p>
         <em class="default">(defaults to: <tt>2</tt>)</em>
       
       
-    </li>
-  
-    <li>
-      
-        <span class='name'>tick</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
+        &mdash;
+        <div class='inline'><p>Number of output dimensions, defaulting to 2.</p></div>
       
     </li>
   
     <li>
       
-        <span class='name'>local_connectivity</span>
+        <span class='name'>params</span>
       
       
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>bandwidth</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>mix_ratio</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>spread</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>min_dist</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>a</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>, <tt>nil</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>b</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>, <tt>nil</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>repulsion_strength</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>initialize</span>
-      
-      
-        <span class='type'>(<tt>Symbol</tt>, <tt>String</tt>, <tt><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">Umappp::InitMethod</a></span></tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>initialize_seed</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
+        <span class='type'>(<tt>Hash</tt>)</span>
       
       
       
         &mdash;
-        <div class='inline'><p>Seed for random initialization.</p></div>
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>num_epochs</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>learning_rate</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>negative_sample_rate</span>
-      
-      
-        <span class='type'>(<tt>Numeric</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>num_neighbors</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>seed</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
-      
-        &mdash;
-        <div class='inline'><p>Seed for layout optimization.</p></div>
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>num_threads</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>num_threads_spectral</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
-      
-        &mdash;
-        <div class='inline'><p>Thread count for spectral initialization, defaulting to 1.</p></div>
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>num_threads_optimize</span>
-      
-      
-        <span class='type'>(<tt>Integer</tt>)</span>
-      
-      
-      
-        &mdash;
-        <div class='inline'><p>Thread count for layout optimization.</p></div>
-      
-    </li>
-  
-    <li>
-      
-        <span class='name'>parallel_optimization</span>
-      
-      
-        <span class='type'>(<tt>Boolean</tt>)</span>
-      
-      
+        <div class='inline'><p>Additional UMAP options.</p></div>
       
     </li>
   
 </ul>
+
+  
+    
+    
+    
+    
+    
+    
+    
+    
+    <p class="tag_title">Options Hash (<tt>**params</tt>):</p>
+    <ul class="option">
+      
+        <li>
+          <span class="name">:local_connectivity</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:bandwidth</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:mix_ratio</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:spread</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:min_dist</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Minimum distance used to calculate automatic coefficients.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:a</span>
+          <span class="type">(<tt>Numeric</tt>, <tt>nil</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>First coefficient. Both coefficients are calculated from spread and
+min_dist if either coefficient is nil or non-positive.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:b</span>
+          <span class="type">(<tt>Numeric</tt>, <tt>nil</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Second coefficient. Follows the same automatic selection rule as a.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:repulsion_strength</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:initialize</span>
+          <span class="type">(<tt>Symbol</tt>, <tt>String</tt>, <tt><span class='object_link'><a href="#InitMethod-constant" title="Umappp::InitMethod (constant)">Umappp::InitMethod</a></span></tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>One of :spectral, :spectral_only, :random, or :none.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:initialize_seed</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Seed for random initialization, including fallback from :spectral.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:num_epochs</span>
+          <span class="type">(<tt>Integer</tt>, <tt>nil</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Use nil or a negative value for automatic selection, or 0 for
+just the initial coordinates.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:learning_rate</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:negative_sample_rate</span>
+          <span class="type">(<tt>Numeric</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:num_neighbors</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+        </li>
+      
+        <li>
+          <span class="name">:seed</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Seed for layout optimization.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:num_threads</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Positive thread count for neighbor search and similarity calculations.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:num_threads_spectral</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Positive thread count for spectral initialization,
+defaulting to 1 independently of num_threads.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:num_threads_optimize</span>
+          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Positive thread count for layout optimization.
+When supplied, this takes precedence over parallel_optimization.</p></div>
+          
+        </li>
+      
+        <li>
+          <span class="name">:parallel_optimization</span>
+          <span class="type">(<tt>Boolean</tt>)</span>
+          <span class="default">
+            
+          </span>
+          
+            &mdash; <div class='inline'><p>Legacy flag. When true and num_threads_optimize is
+omitted, layout optimization uses num_threads.</p></div>
+          
+        </li>
+      
+    </ul>
+  
 
 <p class="tag_title">Returns:</p>
 <ul class="return">
@@ -556,14 +583,6 @@ reduction technique.</p>
       <pre class="lines">
 
 
-47
-48
-49
-50
-51
-52
-53
-54
 55
 56
 57
@@ -600,10 +619,18 @@ reduction technique.</p>
 88
 89
 90
-91</pre>
+91
+92
+93
+94
+95
+96
+97
+98
+99</pre>
     </td>
     <td>
-      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 47</span>
+      <pre class="code"><span class="info file"># File 'lib/umappp.rb', line 55</span>
 
 <span class='kw'>def</span> <span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_run'>run</span><span class='lparen'>(</span><span class='id identifier rubyid_embedding'>embedding</span><span class='comma'>,</span> <span class='label'>method:</span> <span class='symbol'>:annoy</span><span class='comma'>,</span> <span class='label'>ndim:</span> <span class='int'>2</span><span class='comma'>,</span> <span class='op'>**</span><span class='id identifier rubyid_params'>params</span><span class='rparen'>)</span>
   <span class='kw'>unless</span> <span class='lparen'>(</span><span class='id identifier rubyid_u'>u</span> <span class='op'>=</span> <span class='lparen'>(</span><span class='id identifier rubyid_params'>params</span><span class='period'>.</span><span class='id identifier rubyid_keys'>keys</span> <span class='op'>-</span> <span class='id identifier rubyid_default_parameters'>default_parameters</span><span class='period'>.</span><span class='id identifier rubyid_keys'>keys</span><span class='rparen'>)</span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_empty?'>empty?</span>
@@ -660,7 +687,7 @@ reduction technique.</p>
 </div>
 
       <div id="footer">
-  Generated on Sun Dec 27 14:37:50 2026 by
+  Generated on Sun Dec 27 15:22:22 2026 by
   <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
   0.9.49 (ruby-4.1.0).
 </div>
