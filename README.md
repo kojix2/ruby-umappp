@@ -20,68 +20,61 @@
 gem install umappp
 ```
 
-- Building the gem requires a C++17 compiler.
+The gem requires Ruby 3.1 or later and a C++17 compiler.
+
+See the [changelog][changelog] for release notes.
 
 ## Usage
 
-This Gem provides the module `Umappp` and its singular method `Umappp.run()`. The first argument of `Umappp.run()` is a two-dimensional Ruby array or a two-dimensional Numo array. [Numo::NArray Alternative](https://github.com/yoshoku/numo-narray-alt) is a library for performing N-dimensional array computing like NumPy. The argument is converted to `Numo::SFloat`. SFloat is a single precision floating point number type of Numo::NArray.
+`Umappp.run` takes a two-dimensional Ruby or Numo array with one observation
+per row. It returns the embedding as a two-dimensional `Numo::SFloat` array.
 
 ```ruby
-# Original high-dimensional data as two-dimensional Ruby array or Numo array
+require "umappp"
+
 data = Numo::SFloat.new(10, 784).rand # e.g. 10 images with 784 features
 
-# Returns low-dimensional embedding as Numo::SFloat
 embedding = Umappp.run(data)
 
-# Run with parameters
-embedding = Umappp.run(data, num_threads: 8, a: 1.8956, b: 0.8006)
+# Use a smaller minimum distance in the embedding
+embedding = Umappp.run(data, min_dist: 0.05)
 ```
 
-`Umappp.default_parameters` reports the defaults for the bundled C++ library.
-As of gem version 0.4.0, the default `min_dist` is `0.1` and random
-initialization uses the upstream fixed seed. To use the previous settings,
-set `min_dist: 0.01` and `initialize_seed: nobs * ndim`, where `nobs` is the
-number of input rows and `ndim` is the number of output dimensions. Embedding
-coordinates can change across Umappp versions even with fixed seeds.
+`Umappp.run` defaults to `method: :annoy` and `ndim: 2`. Use `:kmknn`
+for KMKNN (`:vptree` is an alias). Call `Umappp.default_parameters` to
+inspect the other defaults. Umappp calculates `a` and `b` from `spread`
+and `min_dist` unless both coefficients are supplied as positive values.
 
-| parameters           | default value                      |
-| -------------------- | ---------------------------------- |
-| method               | `:annoy`                           |
-| ndim                 | 2                                  |
-| local_connectivity   | 1.0                                |
-| bandwidth            | 1                                  |
-| mix_ratio            | 1                                  |
-| spread               | 1                                  |
-| min_dist             | 0.1                                |
-| a                    | `nil` (automatic)                  |
-| b                    | `nil` (automatic)                  |
-| repulsion_strength   | 1                                  |
-| initialize           | Umappp::InitMethod::SPECTRAL       |
-| initialize_seed      | 9,876,543,210                       |
-| num_epochs           | `nil` (automatic)                  |
-| learning_rate        | 1                                  |
-| negative_sample_rate | 5                                  |
-| num_neighbors        | 15                                 |
-| seed                 | 1,234,567,890 (layout optimization) |
-| num_threads          | 1                                  |
-| num_threads_spectral | 1                                  |
-| num_threads_optimize | 1                                  |
-| parallel_optimization | false                             |
+### Thread settings
 
-For `method`, use `:annoy` or `:kmknn`. The legacy `:vptree` name is
-an alias for `:kmknn`.
+- `num_threads` controls neighbor search and similarity calculations.
+- `num_threads_spectral` controls spectral initialization.
+- `num_threads_optimize` controls layout optimization.
 
-For `initialize`, use `:spectral`, `:spectral_only`, `:random`, `:none`, or
-a `Umappp::InitMethod` value. The top-level `::InitMethod` is an alias for
-the same enum.
+All three default to `1`. The legacy `parallel_optimization: true` uses
+`num_threads` for optimization when `num_threads_optimize` is omitted.
+If you merge options into `Umappp.default_parameters`, set
+`num_threads_optimize` directly because the hash already supplies it.
 
-For automatic parameter selection, `nil` is the default for `a`, `b`, and
-`num_epochs`. Non-positive `a` or `b` and negative `num_epochs` also request
-automatic selection.
+```ruby
+options = Umappp.default_parameters.merge(num_threads: 4, num_threads_optimize: 4)
+embedding = Umappp.run(data, **options)
+```
 
-`num_threads_spectral` defaults to `1` independently of `num_threads`.
-`num_threads_optimize` controls layout optimization. If omitted, the legacy
-`parallel_optimization: true` setting uses `num_threads` for layout optimization.
+### Upgrading from 0.3.1
+
+Version 0.4.0 follows C++ umappp v3.3.2, including `min_dist: 0.1` and
+a fixed seed for random initialization. To use the 0.3.1 settings, leave
+`a` and `b` automatic and pass these options.
+
+```ruby
+ndim = 2
+embedding = Umappp.run(data, ndim: ndim, min_dist: 0.01, initialize_seed: data.shape[0] * ndim)
+```
+
+Add `num_threads_spectral: n` if your 0.3.1 call used `num_threads: n`
+for spectral initialization. Final coordinates can differ across
+versions even with matching settings and seeds.
 
 ## Development
 
@@ -127,3 +120,5 @@ Welcome!
 - As for the code I wrote, it is BSD 2-Clause (or MIT).
 - The license of Umappp for C++ by Aaron Lun is BSD 2-Clause.
 - The bundled C++ dependencies include their licenses in `vendor/licenses`.
+
+[changelog]: https://github.com/kojix2/ruby-umappp/blob/main/CHANGELOG.md

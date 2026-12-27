@@ -17,8 +17,8 @@ end
 nproc = Etc.nprocessors
 n = nproc > 4 ? nproc - 1 : nproc
 
-puts "start umap #{n} threads"
-d = Umappp.run(pixels, ndim: 3, num_threads: n, a: 1.8956, b: 0.8006)
+puts "start umap with #{n} threads for neighbor search"
+d = Umappp.run(pixels, ndim: 3, num_threads: n)
 puts "end umap"
 
 x = d[true, 0]
