@@ -154,6 +154,20 @@ class UmapppTest < Test::Unit::TestCase
     assert_equal expected.to_a, actual.to_a
   end
 
+  test "num_threads does not change the default spectral thread count" do
+    size = 512
+    data = Array.new(size) do |i|
+      angle = i * 2.0 * Math::PI / size
+      [Math.cos(angle), Math.sin(angle), 0.2 * Math.sin(angle * 3.0), 0.01 * Math.cos(i * 0.13)]
+    end
+    settings = { num_threads: 4, num_epochs: 0, initialize: :spectral }
+
+    expected = Umappp.run(data, **settings, num_threads_spectral: 1)
+    actual = Umappp.run(data, **settings)
+
+    assert_equal expected.to_a, actual.to_a
+  end
+
   test "run with invalid initialize symbol" do
     embedding = Numo::SFloat.new(20, 5).rand
 

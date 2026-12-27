@@ -39,7 +39,7 @@ module Umappp
   # @param num_neighbors [Integer]
   # @param seed [Integer] Seed for layout optimization.
   # @param num_threads [Integer]
-  # @param num_threads_spectral [Integer] Thread count for spectral initialization.
+  # @param num_threads_spectral [Integer] Thread count for spectral initialization, defaulting to 1.
   # @param num_threads_optimize [Integer] Thread count for layout optimization.
   # @param parallel_optimization [Boolean]
   # @return [Numo::SFloat] the final embedding

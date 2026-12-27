@@ -127,7 +127,7 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
   }
 
   options.num_threads_spectral = get_option(
-      params, "num_threads_spectral", num_threads.value_or(options.num_threads_spectral));
+      params, "num_threads_spectral", options.num_threads_spectral);
   if (const auto parallel = get_option(params, "parallel_optimization", std::optional<bool>{}))
   {
     options.num_threads_optimize = *parallel ? options.num_threads : 1;

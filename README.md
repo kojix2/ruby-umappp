@@ -79,9 +79,9 @@ For automatic parameter selection, `nil` is the default for `a`, `b`, and
 `num_epochs`. Non-positive `a` or `b` and negative `num_epochs` also request
 automatic selection.
 
-`num_threads_spectral` and `num_threads_optimize` can set the two phases
-independently. When omitted, spectral initialization follows `num_threads`
-and `parallel_optimization: true` uses `num_threads` for layout optimization.
+`num_threads_spectral` defaults to `1` independently of `num_threads`.
+`num_threads_optimize` controls layout optimization. If omitted, the legacy
+`parallel_optimization: true` setting uses `num_threads` for layout optimization.
 
 ## Development
 
