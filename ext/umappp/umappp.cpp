@@ -171,7 +171,7 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
   }
   else if (nn_method == 1)
   {
-    // The public :vptree option has historically selected KMKNN.
+    // Both :kmknn and the legacy :vptree name select this builder.
     auto distance = std::make_shared<knncolle::EuclideanDistance<Float, Float>>();
     index = knncolle_kmknn::KmknnBuilder<int, Float, Float>(distance, distance).build_unique(matrix);
   }

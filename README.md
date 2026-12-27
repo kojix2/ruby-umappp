@@ -44,9 +44,12 @@ library via `Umappp.default_parameters` and may change when
 the bundled Umappp version is updated. The wrapper preserves the
 Ruby defaults for `min_dist` and the automatic options.)
 
+Set `min_dist: 0.1` to use the Umappp 3.3 default explicitly. Embedding
+coordinates can change across Umappp versions even with a fixed `seed`.
+
 | parameters           | default value                      |
 | -------------------- | ---------------------------------- |
-| method               | :annoy (another option is :vptree) |
+| method               | `:annoy`                           |
 | ndim                 | 2                                  |
 | local_connectivity   | 1.0                                |
 | bandwidth            | 1                                  |
@@ -65,9 +68,12 @@ Ruby defaults for `min_dist` and the automatic options.)
 | num_threads          | 1                                  |
 | parallel_optimization | false                             |
 
-For the `initialize` parameter, this gem currently accepts the
-symbols `:spectral`, `:spectral_only`, `:random` and `:none`,
-which are mapped to `Umappp::InitMethod` values internally.
+For `method`, use `:annoy` or `:kmknn`. The legacy `:vptree` name is
+an alias for `:kmknn`.
+
+For `initialize`, use `:spectral`, `:spectral_only`, `:random`, `:none`, or
+a `Umappp::InitMethod` value. The top-level `::InitMethod` is an alias for
+the same enum.
 
 ## Development
 
@@ -96,7 +102,7 @@ headers locally.
 
 The gem bundles [Umappp](https://github.com/libscran/umappp), Eigen, and the
 header-only libraries for spectral initialization, threading, and neighbor
-search. The Ruby `:annoy` and `:vptree` options use the Annoy and KMKNN
+search. The Ruby `:annoy` and `:kmknn` options use the Annoy and KMKNN
 adapters, respectively. See `script/vendor.sh` for the release tags and
 `vendor/licenses` for the upstream licenses.
 

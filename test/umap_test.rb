@@ -82,6 +82,24 @@ class UmapppTest < Test::Unit::TestCase
     end
   end
 
+  test "kmknn and vptree select the same method" do
+    data = [[0, 0], [0, 1], [1, 0], [2, 1], [5, 5]]
+    expected = Umappp.run(data, method: :vptree, initialize: :random, seed: 123)
+
+    assert_equal expected.to_a, Umappp.run(data, method: :kmknn, initialize: :random, seed: 123).to_a
+    assert_equal expected.to_a, Umappp.run(data, method: "kmknn", initialize: :random, seed: 123).to_a
+  end
+
+  test "the namespaced initialization enum is the original enum" do
+    data = [[0, 0], [0, 1], [1, 0]]
+    expected = Umappp.run(data, initialize: ::InitMethod::RANDOM, num_epochs: 0)
+    actual = Umappp.run(data, initialize: Umappp::InitMethod::RANDOM, num_epochs: 0)
+
+    assert_same ::InitMethod, Umappp::InitMethod
+    assert_instance_of Umappp::InitMethod, Umappp.default_parameters[:initialize]
+    assert_equal expected.to_a, actual.to_a
+  end
+
   test "spectral initialization falls back for small datasets" do
     data = [[0.0, 1.0], [2.0, 3.0]]
 
