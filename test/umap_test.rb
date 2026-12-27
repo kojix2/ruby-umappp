@@ -21,18 +21,27 @@ class UmapppTest < Test::Unit::TestCase
       b
       repulsion_strength
       initialize
+      initialize_seed
       num_epochs
       learning_rate
       negative_sample_rate
       num_neighbors
       seed
       num_threads
+      num_threads_spectral
+      num_threads_optimize
       parallel_optimization
     ]
 
     assert_equal expected_keys.sort, params.keys.map(&:to_sym).sort
-    assert_in_delta 0.01, params[:min_dist], 1e-8
-    assert_equal(-1, params[:num_epochs])
+    assert_equal 0.1, params[:min_dist]
+    assert_equal 9_876_543_210, params[:initialize_seed]
+    assert_nil params[:a]
+    assert_nil params[:b]
+    assert_nil params[:num_epochs]
+    assert_equal false, params[:parallel_optimization]
+    assert_equal 1, params[:num_threads_spectral]
+    assert_equal 1, params[:num_threads_optimize]
   end
 
   test "run" do
@@ -114,7 +123,33 @@ class UmapppTest < Test::Unit::TestCase
   test "automatic parameters accept their legacy sentinel values" do
     data = Numo::SFloat.new(20, 5).rand
     expected = Umappp.run(data, initialize: :random)
-    actual = Umappp.run(data, initialize: :random, a: 0, b: 0, num_epochs: -1)
+    legacy = Umappp.run(data, initialize: :random, a: 0, b: 0, num_epochs: -1)
+    explicit = Umappp.run(data, **Umappp.default_parameters.merge(initialize: :random))
+
+    assert_equal expected.to_a, legacy.to_a
+    assert_equal expected.to_a, explicit.to_a
+  end
+
+  test "random initialization accepts an independent seed" do
+    data = [[0, 0], [1, 0], [0, 1]]
+    settings = { initialize: :random, num_epochs: 0 }
+    default = Umappp.run(data, **settings)
+    seeded = Umappp.run(data, **settings, initialize_seed: 9_876_543_210)
+    legacy = Umappp.run(data, **settings, initialize_seed: data.size * 2)
+
+    assert_equal default.to_a, seeded.to_a
+    assert_not_equal default.to_a, legacy.to_a
+    assert_equal default.to_a, Umappp.run(data, **settings, seed: 4321).to_a
+  end
+
+  test "phase-specific thread counts can override the legacy settings" do
+    data = Numo::SFloat.new(20, 5).rand
+    expected = Umappp.run(data)
+    actual = Umappp.run(data,
+                        num_threads: 4,
+                        parallel_optimization: true,
+                        num_threads_spectral: 1,
+                        num_threads_optimize: 1)
 
     assert_equal expected.to_a, actual.to_a
   end

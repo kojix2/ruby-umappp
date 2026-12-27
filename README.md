@@ -37,15 +37,12 @@ embedding = Umappp.run(data)
 embedding = Umappp.run(data, num_threads: 8, a: 1.8956, b: 0.8006)
 ```
 
-Available parameters and their default values
-
-(The defaults are obtained from the underlying C++ Umappp
-library via `Umappp.default_parameters` and may change when
-the bundled Umappp version is updated. The wrapper preserves the
-Ruby defaults for `min_dist` and the automatic options.)
-
-Set `min_dist: 0.1` to use the Umappp 3.3 default explicitly. Embedding
-coordinates can change across Umappp versions even with a fixed `seed`.
+`Umappp.default_parameters` reports the defaults for the bundled C++ library.
+As of gem version 0.4.0, the default `min_dist` is `0.1` and random
+initialization uses the upstream fixed seed. To use the previous settings,
+set `min_dist: 0.01` and `initialize_seed: nobs * ndim`, where `nobs` is the
+number of input rows and `ndim` is the number of output dimensions. Embedding
+coordinates can change across Umappp versions even with fixed seeds.
 
 | parameters           | default value                      |
 | -------------------- | ---------------------------------- |
@@ -55,17 +52,20 @@ coordinates can change across Umappp versions even with a fixed `seed`.
 | bandwidth            | 1                                  |
 | mix_ratio            | 1                                  |
 | spread               | 1                                  |
-| min_dist             | 0.01                               |
-| a                    | 0                                  |
-| b                    | 0                                  |
+| min_dist             | 0.1                                |
+| a                    | `nil` (automatic)                  |
+| b                    | `nil` (automatic)                  |
 | repulsion_strength   | 1                                  |
 | initialize           | Umappp::InitMethod::SPECTRAL       |
-| num_epochs           | -1 (automatic)                     |
+| initialize_seed      | 9,876,543,210                       |
+| num_epochs           | `nil` (automatic)                  |
 | learning_rate        | 1                                  |
 | negative_sample_rate | 5                                  |
 | num_neighbors        | 15                                 |
-| seed                 | 1234567890                         |
+| seed                 | 1,234,567,890 (layout optimization) |
 | num_threads          | 1                                  |
+| num_threads_spectral | 1                                  |
+| num_threads_optimize | 1                                  |
 | parallel_optimization | false                             |
 
 For `method`, use `:annoy` or `:kmknn`. The legacy `:vptree` name is
@@ -74,6 +74,14 @@ an alias for `:kmknn`.
 For `initialize`, use `:spectral`, `:spectral_only`, `:random`, `:none`, or
 a `Umappp::InitMethod` value. The top-level `::InitMethod` is an alias for
 the same enum.
+
+For automatic parameter selection, `nil` is the default for `a`, `b`, and
+`num_epochs`. Non-positive `a` or `b` and negative `num_epochs` also request
+automatic selection.
+
+`num_threads_spectral` and `num_threads_optimize` can set the two phases
+independently. When omitted, spectral initialization follows `num_threads`
+and `parallel_optimization: true` uses `num_threads` for layout optimization.
 
 ## Development
 

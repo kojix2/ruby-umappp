@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -51,34 +52,43 @@ static void *umap_run_without_gvl(void *data)
   return nullptr;
 }
 
-static umappp::Options default_options()
+static InitMethod ruby_init_method(const umappp::Options &options)
 {
-  umappp::Options options;
-  // The Ruby API used 0.01 before Umappp 3 changed its default to 0.1.
-  options.min_dist = 0.01f;
-  return options;
+  switch (options.initialize_method)
+  {
+    case umappp::InitializeMethod::SPECTRAL:
+      return options.initialize_random_on_spectral_fail ? InitMethod::SPECTRAL : InitMethod::SPECTRAL_ONLY;
+    case umappp::InitializeMethod::RANDOM:
+      return InitMethod::RANDOM;
+    case umappp::InitializeMethod::NONE:
+      return InitMethod::NONE;
+  }
+  throw std::runtime_error("unknown initialization method");
 }
 
 Hash umappp_default_parameters()
 {
-  const auto options = default_options();
+  const umappp::Options options;
   Hash defaults;
   defaults[Symbol("local_connectivity")] = options.local_connectivity;
   defaults[Symbol("bandwidth")] = options.bandwidth;
   defaults[Symbol("mix_ratio")] = options.mix_ratio;
   defaults[Symbol("spread")] = options.spread;
   defaults[Symbol("min_dist")] = options.min_dist;
-  defaults[Symbol("a")] = options.a.value_or(0);
-  defaults[Symbol("b")] = options.b.value_or(0);
+  defaults[Symbol("a")] = options.a;
+  defaults[Symbol("b")] = options.b;
   defaults[Symbol("repulsion_strength")] = options.repulsion_strength;
-  defaults[Symbol("initialize")] = InitMethod::SPECTRAL;
-  defaults[Symbol("num_epochs")] = options.num_epochs.value_or(-1);
+  defaults[Symbol("initialize")] = ruby_init_method(options);
+  defaults[Symbol("initialize_seed")] = options.initialize_seed;
+  defaults[Symbol("num_epochs")] = options.num_epochs;
   defaults[Symbol("learning_rate")] = options.learning_rate;
   defaults[Symbol("negative_sample_rate")] = options.negative_sample_rate;
   defaults[Symbol("num_neighbors")] = options.num_neighbors;
   defaults[Symbol("seed")] = options.optimize_seed;
   defaults[Symbol("num_threads")] = options.num_threads;
-  defaults[Symbol("parallel_optimization")] = 0;
+  defaults[Symbol("num_threads_spectral")] = options.num_threads_spectral;
+  defaults[Symbol("num_threads_optimize")] = options.num_threads_optimize;
+  defaults[Symbol("parallel_optimization")] = options.num_threads_optimize > 1;
   return defaults;
 }
 
@@ -96,7 +106,7 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
     throw std::runtime_error("ndim is less than 1");
   }
 
-  auto options = default_options();
+  umappp::Options options;
   options.local_connectivity = get_option(params, "local_connectivity", options.local_connectivity);
   options.bandwidth = get_option(params, "bandwidth", options.bandwidth);
   options.mix_ratio = get_option(params, "mix_ratio", options.mix_ratio);
@@ -106,29 +116,40 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
   options.learning_rate = get_option(params, "learning_rate", options.learning_rate);
   options.negative_sample_rate = get_option(params, "negative_sample_rate", options.negative_sample_rate);
   options.num_neighbors = get_option(params, "num_neighbors", options.num_neighbors);
-  options.num_threads = get_option(params, "num_threads", options.num_threads);
+  options.optimize_seed = get_option(params, "seed", options.optimize_seed);
+  options.initialize_seed = get_option(params, "initialize_seed", options.initialize_seed);
+
+  const auto num_threads = get_option(params, "num_threads", std::optional<int>{});
+  options.num_threads = num_threads.value_or(options.num_threads);
   if (options.num_threads < 1)
   {
     throw std::runtime_error("num_threads must be positive");
   }
 
-  const auto seed = get_option<int>(params, "seed", options.optimize_seed);
-  options.optimize_seed = seed;
-  options.num_threads_spectral = options.num_threads;
-  options.num_threads_optimize = get_option(params, "parallel_optimization", false) ? options.num_threads : 1;
+  options.num_threads_spectral = get_option(
+      params, "num_threads_spectral", num_threads.value_or(options.num_threads_spectral));
+  if (const auto parallel = get_option(params, "parallel_optimization", std::optional<bool>{}))
+  {
+    options.num_threads_optimize = *parallel ? options.num_threads : 1;
+  }
+  options.num_threads_optimize = get_option(params, "num_threads_optimize", options.num_threads_optimize);
+  if (options.num_threads_spectral < 1 || options.num_threads_optimize < 1)
+  {
+    throw std::runtime_error("num_threads_spectral and num_threads_optimize must be positive");
+  }
 
   // Preserve the Ruby sentinels for automatic coefficients and epoch count.
-  const auto a = get_option(params, "a", 0.0);
-  const auto b = get_option(params, "b", 0.0);
-  if (!(a <= 0 || b <= 0))
+  options.a = get_option(params, "a", options.a);
+  options.b = get_option(params, "b", options.b);
+  if (options.a.value_or(0) <= 0 || options.b.value_or(0) <= 0)
   {
-    options.a = a;
-    options.b = b;
+    options.a.reset();
+    options.b.reset();
   }
-  const auto num_epochs = get_option(params, "num_epochs", -1);
-  if (num_epochs >= 0)
+  options.num_epochs = get_option(params, "num_epochs", options.num_epochs);
+  if (options.num_epochs.value_or(0) < 0)
   {
-    options.num_epochs = num_epochs;
+    options.num_epochs.reset();
   }
 
   const auto *input = data.read_ptr();
@@ -140,12 +161,12 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
   }
 
   std::vector<Float> embedding(sanisizer::product<std::size_t>(nobs, ndim));
-  options.initialize_seed = embedding.size();
-  const auto initialize = get_option(params, "initialize", InitMethod::SPECTRAL);
+  const auto initialize = get_option(params, "initialize", ruby_init_method(options));
   switch (initialize)
   {
     case InitMethod::SPECTRAL:
     case InitMethod::SPECTRAL_ONLY:
+      options.initialize_method = umappp::InitializeMethod::SPECTRAL;
       options.initialize_random_on_spectral_fail = initialize == InitMethod::SPECTRAL;
       // Spectral initialization requires ndim + 1 singular vectors.
       if (ndim >= nobs)

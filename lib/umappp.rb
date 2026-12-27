@@ -14,7 +14,6 @@ module Umappp
 
   # View the default parameters defined within the Umappp C++ library structure.
   def self.default_parameters
-    # {method: :annoy, ndim: 2}.merge
     umappp_default_parameters
   end
 
@@ -29,16 +28,19 @@ module Umappp
   # @param mix_ratio [Numeric]
   # @param spread [Numeric]
   # @param min_dist [Numeric]
-  # @param a [Numeric]
-  # @param b [Numeric]
+  # @param a [Numeric, nil]
+  # @param b [Numeric, nil]
   # @param repulsion_strength [Numeric]
   # @param initialize [Symbol, String, Umappp::InitMethod]
-  # @param num_epochs [Integer]
+  # @param initialize_seed [Integer] Seed for random initialization.
+  # @param num_epochs [Integer, nil]
   # @param learning_rate [Numeric]
   # @param negative_sample_rate [Numeric]
   # @param num_neighbors [Integer]
-  # @param seed [Integer]
+  # @param seed [Integer] Seed for layout optimization.
   # @param num_threads [Integer]
+  # @param num_threads_spectral [Integer] Thread count for spectral initialization.
+  # @param num_threads_optimize [Integer] Thread count for layout optimization.
   # @param parallel_optimization [Boolean]
   # @return [Numo::SFloat] the final embedding
 
