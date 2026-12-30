@@ -51,10 +51,10 @@ and `min_dist` unless both coefficients are supplied as positive values.
 - `num_threads_spectral` controls spectral initialization.
 - `num_threads_optimize` controls layout optimization.
 
-All three default to `1`. The legacy `parallel_optimization: true` uses
-`num_threads` for optimization when `num_threads_optimize` is omitted.
-If you merge options into `Umappp.default_parameters`, set
-`num_threads_optimize` directly because the hash already supplies it.
+All three use one thread by default. `Umappp.default_parameters` reports `nil`
+for `num_threads_optimize` so it can follow the legacy `parallel_optimization`
+flag. When the flag is `true` and `num_threads_optimize` is omitted or `nil`,
+optimization uses `num_threads`. An explicit thread count takes precedence.
 
 ```ruby
 options = Umappp.default_parameters.merge(num_threads: 4, num_threads_optimize: 4)

@@ -46,10 +46,10 @@ module Umappp
   # @option params [Integer] :num_threads Positive thread count for neighbor search and similarity calculations.
   # @option params [Integer] :num_threads_spectral Positive thread count for spectral initialization,
   #   defaulting to 1 independently of num_threads.
-  # @option params [Integer] :num_threads_optimize Positive thread count for layout optimization.
-  #   When supplied, this takes precedence over parallel_optimization.
+  # @option params [Integer, nil] :num_threads_optimize Positive thread count for layout optimization.
+  #   A non-nil value takes precedence over parallel_optimization.
   # @option params [Boolean] :parallel_optimization Legacy flag. When true and num_threads_optimize is
-  #   omitted, layout optimization uses num_threads.
+  #   omitted or nil, layout optimization uses num_threads.
   # @return [Numo::SFloat] the final embedding
 
   def self.run(embedding, method: :annoy, ndim: 2, **params)

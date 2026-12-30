@@ -41,7 +41,7 @@ class UmapppTest < Test::Unit::TestCase
     assert_nil params[:num_epochs]
     assert_equal false, params[:parallel_optimization]
     assert_equal 1, params[:num_threads_spectral]
-    assert_equal 1, params[:num_threads_optimize]
+    assert_nil params[:num_threads_optimize]
   end
 
   test "run" do
@@ -152,6 +152,16 @@ class UmapppTest < Test::Unit::TestCase
                         num_threads_optimize: 1)
 
     assert_equal expected.to_a, actual.to_a
+  end
+
+  test "the default options allow the legacy parallel optimization flag" do
+    data = [[0, 0], [0, 1], [1, 0], [2, 1], [5, 5]]
+    settings = { initialize: :random, num_epochs: 10, num_threads: 4, parallel_optimization: true }
+    expected = Umappp.run(data, **settings)
+    defaults = Umappp.default_parameters.merge(settings)
+
+    assert_nil defaults[:num_threads_optimize]
+    assert_equal expected.to_a, Umappp.run(data, **defaults).to_a
   end
 
   test "num_threads does not change the default spectral thread count" do

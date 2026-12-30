@@ -14,7 +14,7 @@
 
 - Added `method: :kmknn` for the KMKNN search already available as `:vptree`, which remains an alias.
 - Exposed the initialization enum as `Umappp::InitMethod` while keeping `::InitMethod` available.
-- Added `initialize_seed`, `num_threads_spectral`, and `num_threads_optimize` as options. An explicit `num_threads_optimize` takes precedence over the legacy `parallel_optimization` flag.
+- Added `initialize_seed`, `num_threads_spectral`, and `num_threads_optimize` as options. An explicit thread count for `num_threads_optimize` takes precedence over the legacy `parallel_optimization` flag. The default parameters report `nil` for `num_threads_optimize` so callers can merge in the legacy flag.
 
 ### Fixed
 

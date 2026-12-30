@@ -87,7 +87,7 @@ Hash umappp_default_parameters()
   defaults[Symbol("seed")] = options.optimize_seed;
   defaults[Symbol("num_threads")] = options.num_threads;
   defaults[Symbol("num_threads_spectral")] = options.num_threads_spectral;
-  defaults[Symbol("num_threads_optimize")] = options.num_threads_optimize;
+  defaults[Symbol("num_threads_optimize")] = std::optional<int>{};
   defaults[Symbol("parallel_optimization")] = options.num_threads_optimize > 1;
   return defaults;
 }
@@ -132,7 +132,8 @@ Object umappp_run(Hash params, numo::SFloat data, int ndim, int nn_method)
   {
     options.num_threads_optimize = *parallel ? options.num_threads : 1;
   }
-  options.num_threads_optimize = get_option(params, "num_threads_optimize", options.num_threads_optimize);
+  const auto num_threads_optimize = get_option(params, "num_threads_optimize", std::optional<int>{});
+  options.num_threads_optimize = num_threads_optimize.value_or(options.num_threads_optimize);
   if (options.num_threads_spectral < 1 || options.num_threads_optimize < 1)
   {
     throw std::runtime_error("num_threads_spectral and num_threads_optimize must be positive");
