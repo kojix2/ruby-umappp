@@ -522,13 +522,13 @@ defaulting to 1 independently of num_threads.</p></div>
       
         <li>
           <span class="name">:num_threads_optimize</span>
-          <span class="type">(<tt>Integer</tt>)</span>
+          <span class="type">(<tt>Integer</tt>, <tt>nil</tt>)</span>
           <span class="default">
             
           </span>
           
             &mdash; <div class='inline'><p>Positive thread count for layout optimization.
-When supplied, this takes precedence over parallel_optimization.</p></div>
+A non-nil value takes precedence over parallel_optimization.</p></div>
           
         </li>
       
@@ -540,7 +540,7 @@ When supplied, this takes precedence over parallel_optimization.</p></div>
           </span>
           
             &mdash; <div class='inline'><p>Legacy flag. When true and num_threads_optimize is
-omitted, layout optimization uses num_threads.</p></div>
+omitted or nil, layout optimization uses num_threads.</p></div>
           
         </li>
       
@@ -687,7 +687,7 @@ omitted, layout optimization uses num_threads.</p></div>
 </div>
 
       <div id="footer">
-  Generated on Sun Dec 27 16:18:31 2026 by
+  Generated on Wed Dec 30 01:56:14 2026 by
   <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
   0.9.49 (ruby-4.1.0).
 </div>

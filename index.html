@@ -100,10 +100,10 @@ and <code>min_dist</code> unless both coefficients are supplied as positive valu
 <li><code>num_threads_spectral</code> controls spectral initialization.</li>
 <li><code>num_threads_optimize</code> controls layout optimization.</li>
 </ul>
-<p>All three default to <code>1</code>. The legacy <code>parallel_optimization: true</code> uses
-<code>num_threads</code> for optimization when <code>num_threads_optimize</code> is omitted.
-If you merge options into <code>Umappp.default_parameters</code>, set
-<code>num_threads_optimize</code> directly because the hash already supplies it.</p>
+<p>All three use one thread by default. <code>Umappp.default_parameters</code> reports <code>nil</code>
+for <code>num_threads_optimize</code> so it can follow the legacy <code>parallel_optimization</code>
+flag. When the flag is <code>true</code> and <code>num_threads_optimize</code> is omitted or <code>nil</code>,
+optimization uses <code>num_threads</code>. An explicit thread count takes precedence.</p>
 <pre class="code ruby"><code class="ruby"><span class='id identifier rubyid_options'>options</span> <span class='op'>=</span> <span class='const'><span class='object_link'><a href="Umappp.html" title="Umappp (module)">Umappp</a></span></span><span class='period'>.</span><span class='id identifier rubyid_default_parameters'><span class='object_link'><a href="Umappp.html#default_parameters-class_method" title="Umappp.default_parameters (method)">default_parameters</a></span></span><span class='period'>.</span><span class='id identifier rubyid_merge'>merge</span><span class='lparen'>(</span><span class='label'>num_threads:</span> <span class='int'>4</span><span class='comma'>,</span> <span class='label'>num_threads_optimize:</span> <span class='int'>4</span><span class='rparen'>)</span>
 <span class='id identifier rubyid_embedding'>embedding</span> <span class='op'>=</span> <span class='const'><span class='object_link'><a href="Umappp.html" title="Umappp (module)">Umappp</a></span></span><span class='period'>.</span><span class='id identifier rubyid_run'><span class='object_link'><a href="Umappp.html#run-class_method" title="Umappp.run (method)">run</a></span></span><span class='lparen'>(</span><span class='id identifier rubyid_data'>data</span><span class='comma'>,</span> <span class='op'>**</span><span class='id identifier rubyid_options'>options</span><span class='rparen'>)</span>
 </code></pre>
@@ -154,7 +154,7 @@ If so, please feel free to contact us @kojix2.
 </ul></div></div>
 
       <div id="footer">
-  Generated on Sun Dec 27 16:18:31 2026 by
+  Generated on Wed Dec 30 01:56:14 2026 by
   <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
   0.9.49 (ruby-4.1.0).
 </div>
